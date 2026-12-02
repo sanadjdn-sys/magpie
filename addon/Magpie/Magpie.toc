@@ -9,6 +9,7 @@ Core.lua
 Data.lua
 Deals.lua
 Scanner.lua
+Ledger.lua
 Buy.lua
 UI.lua
 Commands.lua
