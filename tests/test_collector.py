@@ -98,7 +98,7 @@ def main():
         assert len(daily) == collector.KEEP_DAYS
         assert len(os.listdir(os.path.join(data, "hours", "113"))) == collector.KEEP_HOUR_FILES
         market = collector.market_values(daily)
-        assert market["2589"] == (2000, 30)
+        assert market["2589"] == (2000, 30, 30)
 
         # One house failing still publishes the other; both failing is an error.
         state.update(stamp=BASE + 40 * DAY, fail_house=114)
@@ -108,15 +108,15 @@ def main():
         lua = lua51.LuaRuntime()
         lua.execute(open(os.path.join(data, "AppData.lua")).read())
         app = lua.globals().MagpieAppData
-        assert app.version == 1 and app.region == "eu"
+        assert app.version == 2 and app.region == "eu"
         house = app.houses[113]
         items = dict(part.split(",", 1) for part in house["items"].split(";"))
-        assert items["2589"] == "2000,30,2000,2000,2"
-        assert items["2447"].startswith("50,30,10,50,1000")
+        assert items["2589"] == "2000,30,2000,2000,2,30"
+        assert items["2447"] == "50,30,10,50,1000,30"
         assert house.count == len(items) == 3
         stale = app.houses[114]
         assert stale.snapshot == BASE + 35 * DAY, "failed house keeps its old data"
-        assert "2589,2000,30,0,0,0" in stale["items"]
+        assert "2589,2000,30,0,0,0,30" in stale["items"]
         assert "secret" not in "\n".join(collector.summary)
 
     print("collector: all checks passed")

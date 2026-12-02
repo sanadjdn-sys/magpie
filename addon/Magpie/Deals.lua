@@ -33,13 +33,13 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings)
         return {
             kind = "vendor", itemID = itemID, unitPrice = unitPrice, quantity = quantity,
             cost = cost, reference = vendorPrice, profit = profit,
-            discount = 1 - unitPrice / vendorPrice, days = 0, score = profit,
+            discount = 1 - unitPrice / vendorPrice, days = 0, hours = 0, score = profit,
         }
     end
 
     local record = ns.Data.Get(itemID)
     if not record or record.marketValue <= 0 then return nil, "no price history" end
-    if record.days < settings.minDays then return nil, "not enough history" end
+    if record.hours < settings.minHours then return nil, "not enough history" end
 
     local ratio = unitPrice / record.marketValue
     if ratio > settings.maxPriceRatio then return nil, "not cheap enough" end
@@ -52,7 +52,8 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings)
     return {
         kind = "market", itemID = itemID, unitPrice = unitPrice, quantity = quantity,
         cost = cost, reference = record.marketValue, profit = profit,
-        discount = 1 - ratio, days = record.days, score = profit * confidence,
+        discount = 1 - ratio, days = record.days, hours = record.hours,
+        score = profit * confidence,
     }
 end
 
