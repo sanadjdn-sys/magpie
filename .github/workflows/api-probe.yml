@@ -25,6 +25,7 @@ jobs:
           BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
           BNET_REGION: eu
           MAGPIE_RULESET: Normal
+          MAGPIE_HOUSE_FILTER: Horde
         run: python3 tools/api_probe.py
       - name: Keep the report
         if: always()
