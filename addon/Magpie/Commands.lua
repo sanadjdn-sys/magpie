@@ -188,12 +188,13 @@ local function showSell()
 end
 
 local function post(argument)
-    local index, gold = (argument or ""):match("^(%d+)%s*([%d%.]*)$")
+    local index, gold, amount = (argument or ""):match("^(%d+)%s*([%d%.]*)%s*(%d*)$")
     local entry = ns.Sell.List()[tonumber(index) or 0]
     if not entry then
         ns.Print("no item with that number. /magpie sell lists them.")
         return
     end
+    if tonumber(amount) then ns.Sell.SetAmount(entry, tonumber(amount)) end
     local price = tonumber(gold) and math.floor(tonumber(gold) * 10000 + 0.5) or nil
     local ok, problem = ns.Sell.Post(entry, price)
     if not ok then
@@ -286,6 +287,57 @@ local function craft(argument)
     end
 end
 
+-- Shopping lists from chat.
+local function parseItem(text)
+    return tonumber(text and (text:match("item:(%d+)") or text:match("^(%d+)")))
+end
+
+local function shoppingList(argument)
+    local verb, rest = (argument or ""):match("^(%S*)%s*(.-)$")
+    verb = verb:lower()
+    if verb == "use" and rest ~= "" then
+        ns.Print("now using the list " .. ns.Shop.Use(rest) .. ".")
+    elseif verb == "delete" and rest ~= "" then
+        ns.Print(ns.Shop.Delete(rest) and ("deleted the list " .. rest .. ".") or ("no list called " .. rest .. "."))
+    elseif verb == "add" then
+        local itemID = parseItem(rest)
+        -- After the item: how many, then the most to pay for one in gold.
+        local tail
+        if rest:find("|h") then
+            tail = rest:match("|h|?r?%s*([^|]*)$") or ""
+        else
+            tail = rest:match("^%d+%s*(.*)$") or ""
+        end
+        local want, gold = tail:match("^(%d*)%s*([%d%.]*)")
+        if not itemID then
+            ns.Print("usage: /magpie list add <item id or link> [how many] [most gold each]")
+            return
+        end
+        local max = tonumber(gold) and math.floor(tonumber(gold) * 10000 + 0.5) or nil
+        ns.Shop.Add(itemID, tonumber(want) or 1, max)
+        ns.Print(("%s added to the list %s: %d wanted%s."):format(itemLabel(itemID), ns.Shop.Active(),
+            tonumber(want) or 1, max and (" at " .. ns.FormatMoney(max) .. " or less") or ""))
+    elseif verb == "remove" then
+        local itemID = parseItem(rest)
+        ns.Print(itemID and ns.Shop.Remove(itemID) and ("removed " .. itemLabel(itemID) .. ".")
+            or "that item is not on the list.")
+    else
+        ns.Print(("lists: %s. Using %s:"):format(table.concat(ns.Shop.Lists(), ", "), ns.Shop.Active()))
+        for _, item in ipairs(ns.Shop.Items()) do
+            print(("  %s x%d%s"):format(itemLabel(item.itemID), item.want,
+                item.max and (" at " .. ns.FormatMoney(item.max) .. " or less") or ""))
+        end
+        print("  /magpie list add <item> [how many] [most gold each], list remove <item>, list use <name>, list delete <name>")
+    end
+end
+
+local function find(argument)
+    ns.UI.Show()
+    ns.UI.SetMode("shop", true)
+    local ok, problem = ns.Shop.Search(argument)
+    if not ok then ns.Print(problem .. ".") end
+end
+
 local function help()
     ns.Print("commands:")
     print("  /magpie              open or close the deals window")
@@ -301,6 +353,9 @@ local function help()
     print("  /magpie settings     open the settings menu")
     print("  /magpie watch <item> <gold>  flag an item at or under your own price")
     print("  /magpie craft        recipes worth crafting from auction house materials")
+    print("  /magpie find <name>  search the auction house by name in the Shop tab")
+    print("  /magpie list         your shopping lists (add, remove, use, delete)")
+    print("  /magpie auctions     your own auctions: undercut ones, sold ones, cancel")
     print("  /magpie skip <n>     never flag deal n's item again")
     print("  /magpie set          show or change the deal settings")
     print("  /magpie log          what you bought through Magpie and the expected profit")
@@ -342,6 +397,13 @@ SlashCmdList["MAGPIE"] = function(input)
                     ns.Scanner.SkippedCount()))
             end
         end
+    elseif command == "find" or command == "search" then
+        find(argument)
+    elseif command == "list" or command == "lists" then
+        shoppingList(argument)
+    elseif command == "shop" or command == "auctions" then
+        ns.UI.Show()
+        ns.UI.SetMode(command)
     elseif command == "watch" then
         watch(argument)
     elseif command == "unwatch" then

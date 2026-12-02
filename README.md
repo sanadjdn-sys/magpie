@@ -122,6 +122,25 @@ The recipe list is `Recipes.lua`, written by `tools/recipes.py` from
 Blizzard's API. Run the "Recipe list" workflow after a game patch and copy
 the file from the `recipes` branch into `addon/Magpie`.
 
+**Shop tab.** Type part of a name and press Search (or `/magpie find
+<name>`) to list matching items with their lowest price. **Check** reads one
+item's live listings and **Buy** takes the cheapest. Right-click a result to
+put it on your shopping list. A list holds items with how many you want and,
+optionally, the most to pay for one: `/magpie list add <item> [how many]
+[gold each]`, `list remove`, `list use <name>` and `list delete <name>`.
+Bought amounts count down on the list. On the Craft tab, **Shop materials**
+turns a recipe's materials into the list "Crafting".
+
+**Auctions tab.** Lists your own auctions when you open it: sold ones, then
+ones the price file shows as undercut, each with a **Cancel** button for
+that one auction. Sold auctions are recorded once, and `/magpie log` then
+shows real income and the real profit on things bought through Magpie.
+
+**Posting.** On the Sell tab the - and + buttons choose how many of a stack
+to post (shift moves five). `/magpie set length 1|2|3` picks 12, 24 or 48
+hour auctions and `/magpie set undercut <percent>` how far under the lowest
+listing the suggested price sits.
+
 Nothing is bought, looked up or scanned without a click or a typed command,
 and each click does one step for one item. A scan never repeats by itself.
 

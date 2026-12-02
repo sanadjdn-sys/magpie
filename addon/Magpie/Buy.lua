@@ -32,7 +32,8 @@ local function fail(deal, message)
     if active == deal then active = nil end
 end
 
-local function sameKey(a, b)
+local function sameKey(a, b, idOnly)
+    if idOnly then return type(a) == "table" and type(b) == "table" and a.itemID == b.itemID end
     return type(a) == "table" and type(b) == "table" and a.itemID == b.itemID
         and (a.itemLevel or 0) == (b.itemLevel or 0)
         and (a.itemSuffix or 0) == (b.itemSuffix or 0)
@@ -65,7 +66,8 @@ end
 -- with the real price.
 local function onItemResults(itemKey)
     local deal = active
-    if not deal or deal.stage ~= "checking" or not sameKey(deal.itemKey, itemKey) then return end
+    if not deal or deal.stage ~= "checking"
+        or not sameKey(deal.itemKey, itemKey, deal.kind == "shop") then return end
     local okN, count = api("GetNumItemSearchResults", deal.itemKey)
     local best
     for index = 1, (okN and count or 0) do
@@ -81,6 +83,19 @@ local function onItemResults(itemKey)
         end
     end
     if not best then return fail(deal, "no buyout listed any more") end
+    -- Shopping: the cheapest listing is taken as long as it is within the
+    -- player's own price, whatever the usual price is.
+    if deal.kind == "shop" then
+        if deal.target and best.unit > deal.target then
+            return fail(deal, "cheapest is " .. ns.FormatMoney(best.unit) .. ", over your price")
+        end
+        deal.unitPrice, deal.quantity, deal.cost = best.unit, best.quantity, best.total
+        deal.profit = deal.reference > 0 and (ns.Deals.NetSale(deal.reference) - best.unit) * best.quantity or 0
+        deal.discount = deal.reference > 0 and math.max(0, 1 - best.unit / deal.reference) or 0
+        deal.auctionID, deal.commodity = best.auctionID, false
+        deal.stage = "ready"
+        return refresh()
+    end
     local fresh, reason = ns.Deals.Evaluate(deal.itemID, best.unit, best.quantity,
         deal.kind == "vendor" and deal.reference or nil, nil, deal.itemKey.itemSuffix)
     if not fresh then return fail(deal, "gone (" .. tostring(reason) .. ")") end
@@ -98,7 +113,11 @@ local function onCommodityResults(itemID)
     if not deal or deal.stage ~= "checking" or deal.itemID ~= itemID then return end
     local settings = ns.settings
     local limit
-    if deal.kind == "vendor" then
+    local shopping = deal.kind == "shop"
+    local budget = shopping and math.huge or settings.maxSpendPerItem
+    if shopping then
+        limit = deal.target or math.huge
+    elseif deal.kind == "vendor" then
         limit = deal.reference - 1
     elseif deal.kind == "watch" then
         limit = deal.target
@@ -111,16 +130,21 @@ local function onCommodityResults(itemID)
         local ok, row = api("GetCommoditySearchResultInfo", itemID, index)
         if not ok or type(row) ~= "table" or not row.unitPrice or row.unitPrice > limit then break end
         if not row.containsOwnerItem then
-            local room = math.floor((settings.maxSpendPerItem - total) / row.unitPrice)
+            local room = math.floor((budget - total) / row.unitPrice)
             local take = math.min(row.quantity or 0, room)
+            if shopping then take = math.min(take, deal.want - quantity) end
             if take <= 0 then break end
             quantity = quantity + take
             total = total + take * row.unitPrice
         end
     end
-    if quantity == 0 then return fail(deal, "gone (not cheap enough now)") end
+    if quantity == 0 then
+        return fail(deal, shopping and "none at your price" or "gone (not cheap enough now)")
+    end
     local profit
-    if deal.kind == "vendor" then
+    if shopping then
+        profit = deal.reference > 0 and ns.Deals.NetSale(deal.reference, settings) * quantity - total or 0
+    elseif deal.kind == "vendor" then
         profit = deal.reference * quantity - total
     else
         profit = ns.Deals.NetSale(deal.reference, settings) * quantity - total
@@ -130,7 +154,7 @@ local function onCommodityResults(itemID)
     end
     deal.unitPrice, deal.quantity, deal.cost = total / quantity, quantity, total
     deal.profit = profit
-    deal.discount = math.max(0, 1 - deal.unitPrice / deal.reference)
+    deal.discount = deal.reference > 0 and math.max(0, 1 - deal.unitPrice / deal.reference) or 0
     deal.auctionID, deal.commodity = nil, true
     deal.stage = "ready"
     refresh()
@@ -181,9 +205,14 @@ end
 
 local function bought(deal)
     ns.Print(("bought %s for %s."):format(ns.ItemLabel(deal.itemID), ns.FormatMoney(deal.cost)))
-    ns.Ledger.Bought(deal)
     active = nil
-    ns.Scanner.Remove(deal)
+    if deal.kind == "shop" then
+        -- Shopping is for use, not resale, so it stays out of the profit log.
+        ns.Shop.Bought(deal)
+    else
+        ns.Ledger.Bought(deal)
+        ns.Scanner.Remove(deal)
+    end
 end
 
 -- Called when the auction house closes or a new scan replaces the list.
