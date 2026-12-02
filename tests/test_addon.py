@@ -336,6 +336,30 @@ def main():
     g.slash("help")
     assert "/magpie deals" in g.output()
 
+    # Settings can be read and changed in game.
+    g.slash("set")
+    text = g.output()
+    assert "discount = 40%" in text and "profit = 1g 00s 00c" in text and "hours = 12" in text, text
+    assert ns.Deals.Evaluate(774, 10000, 1)[1] == "not enough history"
+    g.slash("set hours 5")
+    assert "hours is now 5" in g.output()
+    assert ns.Deals.Evaluate(774, 10000, 1).profit == 85000
+    g.slash("set discount 95")
+    assert "discount is now 95%" in g.output()
+    assert ns.Deals.Evaluate(2589, 40000, 1)[1] == "not cheap enough"
+    g.slash("set profit 0.5")
+    assert "profit is now 50s 00c" in g.output() and g.MagpieDB.settings.minProfit == 5000
+    g.slash("set spend 0")
+    assert "spend needs a number from 1 to 1000000" in g.output()
+    g.slash("set hours lots")
+    assert "needs a number" in g.output()
+    g.slash("set colour 3")
+    assert "no setting called colour" in g.output()
+    g.slash("set defaults")
+    assert "back to their defaults" in g.output()
+    assert g.MagpieDB.settings.minHours == 12 and g.MagpieDB.settings.maxPriceRatio == 0.6
+    assert g.MagpieDB.settings.minProfit == 10000 and g.MagpieDB.settings.maxSpendPerItem == 500000
+
     # An unsupported price file version is refused, not misread.
     ok, reason = ns.Data.Load(lua.eval("{ version = 3, houses = {} }"))
     assert ok is False and "not supported" in reason
