@@ -2,6 +2,7 @@
 rem Downloads the newest Magpie price file into this folder.
 rem It only downloads one file. It does not touch the game or read anything from it.
 rem Run it before you log in, or type /reload in game afterwards.
+rem "Install auto-update.bat" runs it every hour for you, with the word quiet.
 setlocal
 cd /d "%~dp0"
 set "REPO=sanadjdn-sys/magpie"
@@ -18,9 +19,9 @@ if errorlevel 1 (
   del /q AppData.new 2>nul
   echo Could not download the price file. Your old prices are untouched.
   echo If the Magpie repository is private, install the GitHub CLI and run: gh auth login
-  pause
+  if /i not "%~1"=="quiet" pause
   exit /b 1
 )
 move /y AppData.new AppData.lua >nul
 echo Prices updated. Type /reload in game if you are already logged in.
-timeout /t 5 >nul
+if /i not "%~1"=="quiet" timeout /t 5 >nul

@@ -71,7 +71,10 @@ and lists what is priced far below its market value.
 Install: copy `addon/Magpie` into `Interface/AddOns`, then run
 `Update prices.bat` inside it (`update-prices.command` on macOS) to fetch the
 newest `AppData.lua` from the `data` branch. Run it again whenever you want
-fresh prices, then `/reload` if the game is open. While the repository is
+fresh prices, then `/reload` if the game is open. On Windows, run
+`Install auto-update.bat` once to have it run every hour in the background;
+`Remove auto-update.bat` undoes that. An addon cannot download anything
+itself, which is why this runs outside the game. While the repository is
 private the script needs the GitHub CLI signed in (`gh auth login`).
 
 In game, open the auction house. The Magpie window opens with it.
