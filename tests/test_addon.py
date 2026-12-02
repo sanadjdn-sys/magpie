@@ -545,6 +545,12 @@ def test_polish(files):
     lua.execute("for i = 1, 20 do table.remove(ah.browse) end")
     assert scan() == [818, 2589, 6000] and ns.UI.Offset() == 0
 
+    # Magpie draws its own flat buttons; the action button can be highlighted.
+    button = ns.Skin.Button(g.UIParent, 50)
+    assert button.IsPrimary() is False
+    button.SetPrimary(button, True)
+    assert button.IsPrimary() is True
+
     # The window remembers where it was dragged to.
     assert ns.UI.RestorePosition() is False
     lua.execute('MagpieDB.window = { point = "TOPLEFT", relativePoint = "TOPLEFT", x = 40, y = -60 }')

@@ -10,7 +10,7 @@ ns.UI = UI
 local ROWS = 12
 local ROW_HEIGHT = 22
 local WIDTH = 700
-local SCROLL_WIDTH = 14
+local SCROLL_WIDTH = 12
 local BUTTON_WIDTH = 120
 
 -- The columns of the deals list. `width` is in pixels.
@@ -242,30 +242,6 @@ function UI.StatusLine()
         #scanner.Deals(), scanner.Seen(), math.floor((time() - scanner.ScannedAt()) / 60))
 end
 
-local function make(kind, parent, template)
-    if template then
-        local ok, made = pcall(CreateFrame, kind, nil, parent, template)
-        if ok and made then return made, true end
-    end
-    return CreateFrame(kind, nil, parent), false
-end
-
-local function makeButton(parent, width)
-    local button, styled = make("Button", parent, "UIPanelButtonTemplate")
-    button:SetSize(width, ROW_HEIGHT - 2)
-    if not styled then
-        local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        label:SetAllPoints()
-        button.SetText = function(_, value) label:SetText(value) end
-        local shade = button:CreateTexture(nil, "BACKGROUND")
-        shade:SetAllPoints()
-        shade:SetColorTexture(0.2, 0.2, 0.2, 0.9)
-    end
-    return button
-end
-
-UI.MakeFrame, UI.MakeButton = make, makeButton
-
 -- Where the window was last dragged to, kept between sessions.
 local function savePosition()
     local point, _, relativePoint, x, y = window:GetPoint()
@@ -303,33 +279,16 @@ local function showTooltip(row)
 end
 
 local function build()
-    local styled
-    window, styled = make("Frame", UIParent, "BasicFrameTemplateWithInset")
-    window:SetSize(WIDTH, 92 + ROWS * ROW_HEIGHT)
+    local Skin = ns.Skin
+    window = Skin.Window(WIDTH, 92 + ROWS * ROW_HEIGHT, "Magpie", savePosition)
     restorePosition()
     window:SetFrameStrata("HIGH")
-    window:SetMovable(true)
-    window:EnableMouse(true)
-    window:RegisterForDrag("LeftButton")
-    window:SetScript("OnDragStart", window.StartMoving)
-    window:SetScript("OnDragStop", function()
-        window:StopMovingOrSizing()
-        savePosition()
-    end)
     window:EnableMouseWheel(true)
     window:SetScript("OnMouseWheel", function(_, delta) UI.ScrollTo(offset - delta) end)
-    if not styled then
-        local shade = window:CreateTexture(nil, "BACKGROUND")
-        shade:SetAllPoints()
-        shade:SetColorTexture(0, 0, 0, 0.85)
-    end
 
-    local title = window:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    title:SetPoint("TOP", window, "TOP", 0, -6)
-    title:SetText("Magpie")
-
-    scanButton = makeButton(window, 70)
-    scanButton:SetPoint("TOPLEFT", window, "TOPLEFT", 12, -30)
+    scanButton = Skin.Button(window, 70)
+    scanButton:SetPrimary(true)
+    scanButton:SetPoint("TOPLEFT", window, "TOPLEFT", 12, -32)
     scanButton:SetText("Scan")
     scanButton:SetScript("OnClick", function()
         ns.Buy.Reset()
@@ -341,7 +300,7 @@ local function build()
 
     local previous = scanButton
     for _, tab in ipairs({ { "deals", "Deals" }, { "sell", "Sell" }, { "craft", "Craft" } }) do
-        local button = makeButton(window, 52)
+        local button = Skin.Button(window, 52)
         button:SetPoint("LEFT", previous, "RIGHT", 4, 0)
         button:SetText(tab[2])
         button:SetScript("OnClick", function() UI.SetMode(tab[1]) end)
@@ -349,7 +308,7 @@ local function build()
         previous = button
     end
 
-    statusText = window:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    statusText = Skin.Text(window, 12, "muted")
     statusText:SetPoint("LEFT", previous, "RIGHT", 10, 0)
     statusText:SetPoint("RIGHT", window, "RIGHT", -12, 0)
     statusText:SetJustifyH("LEFT")
@@ -361,7 +320,7 @@ local function build()
         local header = CreateFrame("Button", nil, window)
         header:SetSize(column.width, ROW_HEIGHT - 4)
         header:SetPoint("TOPLEFT", window, "TOPLEFT", x, -54)
-        header.label = header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        header.label = Skin.Text(header, 11, "muted")
         header.label:SetAllPoints()
         header.label:SetJustifyH(column.align)
         header:SetScript("OnClick", function() UI.SortBy(column.key) end)
@@ -381,10 +340,10 @@ local function build()
     if scrollBar.SetObeyStepOnDrag then scrollBar:SetObeyStepOnDrag(true) end
     local track = scrollBar:CreateTexture(nil, "BACKGROUND")
     track:SetAllPoints()
-    track:SetColorTexture(0, 0, 0, 0.5)
+    track:SetColorTexture(0.12, 0.14, 0.17, 1)
     local thumb = scrollBar:CreateTexture(nil, "OVERLAY")
-    thumb:SetColorTexture(0.85, 0.7, 0.3, 0.9)
-    thumb:SetSize(SCROLL_WIDTH, 36)
+    thumb:SetColorTexture(0.18, 0.72, 0.80, 1)
+    thumb:SetSize(SCROLL_WIDTH - 6, 36)
     scrollBar:SetThumbTexture(thumb)
     scrollBar:SetScript("OnValueChanged", function(_, value)
         local wanted = math.floor((tonumber(value) or 0) + 0.5)
@@ -398,18 +357,19 @@ local function build()
         if index % 2 == 0 then
             local stripe = row:CreateTexture(nil, "BACKGROUND")
             stripe:SetAllPoints()
-            stripe:SetColorTexture(1, 1, 1, 0.04)
+            stripe:SetColorTexture(1, 1, 1, 0.03)
         end
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(ROW_HEIGHT - 4, ROW_HEIGHT - 4)
         row.icon:SetPoint("LEFT", row, "LEFT", 0, 0)
-        row.button = makeButton(row, BUTTON_WIDTH)
+        if row.icon.SetTexCoord then row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+        row.button = Skin.Button(row, BUTTON_WIDTH, ROW_HEIGHT - 4)
         row.button:SetPoint("RIGHT", row, "RIGHT", 0, 0)
-        row.state = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        row.state = Skin.Text(row, 11, "muted")
         row.state:SetPoint("RIGHT", row, "RIGHT", -4, 0)
         row.cells = {}
         for _, column in ipairs(COLUMNS) do
-            local cell = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            local cell = Skin.Text(row, 12)
             cell:SetPoint("LEFT", row, "LEFT", column.x - 12, 0)
             cell:SetWidth(column.width)
             cell:SetJustifyH(column.align)
@@ -417,7 +377,7 @@ local function build()
             row.cells[column.key] = cell
         end
         -- The bags and the crafting list use one line of text instead.
-        row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        row.text = Skin.Text(row, 12)
         row.text:SetPoint("LEFT", row.icon, "RIGHT", 4, 0)
         row.text:SetPoint("RIGHT", row.button, "LEFT", -6, 0)
         row.text:SetJustifyH("LEFT")
@@ -458,7 +418,7 @@ local function drawHeaders()
         end
     end
     for name, button in pairs(modeButtons) do
-        if button.SetEnabled then button:SetEnabled(name ~= mode) end
+        button:SetActive(name == mode)
     end
 end
 
@@ -507,6 +467,7 @@ function UI.Refresh()
             local label = buttonLabel(entry)
             if label then
                 row.button:SetText(label)
+                row.button:SetPrimary(entry.stage == "ready" or entry.stage == "confirm")
                 row.button:Show()
             else
                 row.button:Hide()
