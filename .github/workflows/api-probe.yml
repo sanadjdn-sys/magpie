@@ -1,0 +1,35 @@
+name: API probe
+
+# Phase 0: checks whether Blizzard's API serves WoW: Forever auction data.
+# Run it by hand from the Actions tab once the two secrets are set.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - tools/api_probe.py
+      - .github/workflows/api-probe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe the Forever auction endpoints
+        env:
+          BNET_CLIENT_ID: ${{ secrets.BNET_CLIENT_ID }}
+          BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
+          BNET_REGION: eu
+          MAGPIE_RULESET: Normal
+        run: python3 tools/api_probe.py
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-probe-report
+          path: api-probe-report.json
+          if-no-files-found: ignore

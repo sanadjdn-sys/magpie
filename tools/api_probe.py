@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Phase 0 probe of Blizzard's Game Data API for WoW: Forever auctions.
+
+The Forever endpoints are undocumented. This script checks what actually
+answers, and writes a short report. It only reads public game data.
+
+Environment:
+  BNET_CLIENT_ID, BNET_CLIENT_SECRET  developer client from develop.battle.net
+  BNET_REGION                         eu (default), us, kr or tw
+  MAGPIE_RULESET                      ruleset name to look for (default: Normal)
+
+Uses only the Python standard library.
+"""
+import base64
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+REGION = os.environ.get("BNET_REGION", "eu").lower()
+WANTED_RULESET = os.environ.get("MAGPIE_RULESET", "Normal").lower()
+HOST = f"https://{REGION}.api.blizzard.com"
+NAMESPACE = f"dynamic-forever-{REGION}"
+LOCALE = "en_GB" if REGION == "eu" else "en_US"
+TIMEOUT = 120
+
+report = {"region": REGION, "namespace": NAMESPACE, "calls": []}
+lines = []
+
+
+def out(text=""):
+    print(text)
+    lines.append(text)
+
+
+def get_token(client_id, client_secret):
+    basic = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
+    request = urllib.request.Request(
+        "https://oauth.battle.net/token",
+        data=b"grant_type=client_credentials",
+        headers={"Authorization": f"Basic {basic}"},
+    )
+    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+        return json.load(response)["access_token"]
+
+
+def get(token, path, namespace=NAMESPACE):
+    """Returns (status, headers, parsed JSON or None). Never raises on HTTP errors."""
+    query = urllib.parse.urlencode({"namespace": namespace, "locale": LOCALE})
+    request = urllib.request.Request(
+        f"{HOST}{path}?{query}", headers={"Authorization": f"Bearer {token}"}
+    )
+    record = {"path": path, "namespace": namespace}
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            raw = response.read()
+            record.update(
+                status=response.status,
+                bytes=len(raw),
+                last_modified=response.headers.get("Last-Modified"),
+            )
+            body = json.loads(raw)
+    except urllib.error.HTTPError as error:
+        record.update(status=error.code, error=error.read()[:300].decode("utf-8", "replace"))
+        body = None
+    except Exception as error:  # network trouble, bad JSON
+        record.update(status=None, error=repr(error)[:300])
+        body = None
+    report["calls"].append(record)
+    out(f"- `{path}`: {record.get('status')}"
+        + (f", {record['bytes']:,} bytes" if "bytes" in record else "")
+        + (f", last modified {record['last_modified']}" if record.get("last_modified") else ""))
+    return record.get("status"), record, body
+
+
+def name_of(entry):
+    name = entry.get("name")
+    if isinstance(name, dict):
+        return name.get(LOCALE) or next(iter(name.values()), "")
+    return name or ""
+
+
+def first_list(body):
+    """Finds the first list of dicts in a response, whatever its key is called."""
+    if not isinstance(body, dict):
+        return None, []
+    for key, value in body.items():
+        if isinstance(value, list) and value and isinstance(value[0], dict):
+            return key, value
+    return None, []
+
+
+def describe_listing(body):
+    key, rows = first_list(body)
+    info = {"top_level_keys": sorted(body.keys()), "list_key": key, "rows": len(rows)}
+    if rows:
+        info["row_keys"] = sorted(rows[0].keys())
+        info["sample"] = rows[0]
+        item_ids = set()
+        for row in rows:
+            item = row.get("item")
+            if isinstance(item, dict) and "id" in item:
+                item_ids.add(item["id"])
+        info["distinct_items"] = len(item_ids)
+    return info
+
+
+def main():
+    client_id = os.environ.get("BNET_CLIENT_ID")
+    client_secret = os.environ.get("BNET_CLIENT_SECRET")
+    if not client_id or not client_secret:
+        out("## Magpie API probe: skipped")
+        out("The `BNET_CLIENT_ID` and `BNET_CLIENT_SECRET` secrets are not set.")
+        return 0
+
+    out(f"## Magpie API probe: {REGION.upper()}, namespace `{NAMESPACE}`")
+    try:
+        token = get_token(client_id, client_secret)
+    except Exception as error:
+        out(f"Could not get an access token: {error!r}")
+        return 1
+    out("Access token: OK")
+    out()
+    out("### Calls")
+
+    status, _, index = get(token, "/data/wow/ruleset/index")
+    _, rulesets = first_list(index)
+    report["rulesets"] = [{"id": r.get("id"), "name": name_of(r)} for r in rulesets]
+
+    chosen = None
+    for ruleset in rulesets:
+        if WANTED_RULESET in name_of(ruleset).lower():
+            chosen = ruleset
+            break
+    if chosen is None and rulesets:
+        chosen = rulesets[0]
+    ruleset_id = chosen.get("id") if chosen else 2
+    report["chosen_ruleset"] = {"id": ruleset_id, "name": name_of(chosen) if chosen else None}
+
+    houses = []
+    for suffix in ("/auctions/", "/auctions", "/auctions/index"):
+        status, _, body = get(token, f"/data/wow/ruleset/{ruleset_id}{suffix}")
+        if status == 200:
+            _, houses = first_list(body)
+            report["house_index_keys"] = sorted(body.keys()) if isinstance(body, dict) else None
+            if houses:
+                break
+    report["houses"] = [{"id": h.get("id"), "name": name_of(h)} for h in houses]
+
+    report["listings"] = []
+    for house in houses:
+        house_id = house.get("id")
+        if house_id is None:
+            continue
+        entry = {"house": house_id, "name": name_of(house)}
+        for kind, suffix in (("items", ""), ("commodities", "/commodities")):
+            status, record, body = get(
+                token, f"/data/wow/ruleset/{ruleset_id}/auctions/{house_id}{suffix}"
+            )
+            if status == 200 and isinstance(body, dict):
+                entry[kind] = describe_listing(body)
+                entry[kind]["last_modified"] = record.get("last_modified")
+                entry[kind]["bytes"] = record.get("bytes")
+            else:
+                entry[kind] = {"status": status}
+        report["listings"].append(entry)
+
+    # Reference checks that other tools reported as missing on Forever.
+    get(token, "/data/wow/connected-realm/index")
+    get(token, "/data/wow/realm/index")
+    get(token, "/data/wow/item/19019", namespace=f"static-forever-{REGION}")
+
+    out()
+    out("### Rulesets")
+    for ruleset in report["rulesets"]:
+        marker = " (chosen)" if ruleset["id"] == ruleset_id else ""
+        out(f"- {ruleset['id']}: {ruleset['name']}{marker}")
+    if not report["rulesets"]:
+        out("- none returned")
+
+    out()
+    out("### Auction houses")
+    out("| House | Name | Item auctions | Distinct items | Commodity rows | Last modified |")
+    out("| --- | --- | --- | --- | --- | --- |")
+    for entry in report["listings"]:
+        items = entry.get("items", {})
+        commodities = entry.get("commodities", {})
+        out("| {} | {} | {} | {} | {} | {} |".format(
+            entry["house"], entry["name"] or "",
+            items.get("rows", f"HTTP {items.get('status')}"),
+            items.get("distinct_items", ""),
+            commodities.get("rows", f"HTTP {commodities.get('status')}"),
+            items.get("last_modified") or commodities.get("last_modified") or "",
+        ))
+    if not report["listings"]:
+        out("| none | | | | | |")
+
+    for entry in report["listings"]:
+        for kind in ("items", "commodities"):
+            info = entry.get(kind, {})
+            if info.get("sample"):
+                out()
+                out(f"### Sample {kind} row (house {entry['house']})")
+                out("```json")
+                out(json.dumps(info["sample"], indent=2)[:1500])
+                out("```")
+                break
+        else:
+            continue
+        break
+
+    with open("api-probe-report.json", "w") as handle:
+        json.dump(report, handle, indent=2)
+
+    working = any(e.get("items", {}).get("rows") or e.get("commodities", {}).get("rows")
+                  for e in report["listings"])
+    out()
+    out("**Result: auction data is available.**" if working
+        else "**Result: no auction data came back. See the calls above.**")
+    return 0
+
+
+if __name__ == "__main__":
+    code = main()
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as handle:
+            handle.write("\n".join(lines) + "\n")
+    sys.exit(code)
