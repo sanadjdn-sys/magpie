@@ -106,8 +106,9 @@ Commands:
 - `/magpie status` shows what is loaded and the current settings.
 
 Known limits: an item id that comes in several versions (random stats) shares
-one average, and is marked in the list. Cheap stackable goods are only flagged
-when a single unit clears the minimum profit.
+one average, and is marked in the list. Cheap stackable goods are flagged as
+if every unit listed sold at the lowest price; Check then keeps only the
+units that really are cheap.
 
 ## Data source
 

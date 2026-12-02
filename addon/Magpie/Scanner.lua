@@ -47,6 +47,29 @@ local function vendorPrice(itemID)
     return nil
 end
 
+-- Stackable goods sell in any amount, so one unit's profit says little.
+-- This judges the item as if everything listed sold at the lowest price, up
+-- to the spend cap. It is deliberately hopeful: the Check step reads the
+-- real listings and keeps only the units that are actually cheap.
+local function isStackable(itemID)
+    local fn = C_AuctionHouse and C_AuctionHouse.GetItemCommodityStatus
+    if type(fn) ~= "function" then return false end
+    local ok, status = pcall(fn, itemID)
+    local kinds = Enum and Enum.ItemCommodityStatus
+    return ok and status ~= nil and status ~= (kinds and kinds.Item or 1)
+end
+
+local function bulkDeal(row, vendor, settings)
+    settings = settings or ns.settings
+    local total = row.totalQuantity or 1
+    if total <= 1 or not isStackable(row.itemKey.itemID) then return nil end
+    local quantity = math.min(total, math.floor(settings.maxSpendPerItem / row.minPrice))
+    if quantity <= 1 then return nil end
+    local deal = ns.Deals.Evaluate(row.itemKey.itemID, row.minPrice, quantity, vendor, settings)
+    if deal then deal.bulk = true end
+    return deal
+end
+
 -- Turns browse rows into ranked deals. Each row is one kind of item with its
 -- lowest price and the number listed.
 function Scanner.Evaluate(results, settings)
@@ -59,8 +82,9 @@ function Scanner.Evaluate(results, settings)
     for _, row in ipairs(results) do
         local key = row.itemKey
         if key and key.itemID and row.minPrice and row.minPrice > 0 then
-            local deal = ns.Deals.Evaluate(key.itemID, row.minPrice, 1,
-                vendorPrice(key.itemID), settings)
+            local vendor = vendorPrice(key.itemID)
+            local deal = ns.Deals.Evaluate(key.itemID, row.minPrice, 1, vendor, settings)
+            if not deal then deal = bulkDeal(row, vendor, settings) end
             if deal then
                 deal.itemKey = key
                 deal.listed = row.totalQuantity
