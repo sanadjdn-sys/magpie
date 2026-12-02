@@ -9,13 +9,13 @@ ns.UI = UI
 
 local ROWS = 12
 local ROW_HEIGHT = 22
-local WIDTH = 700
+local WIDTH = 800
 local SCROLL_WIDTH = 12
 local BUTTON_WIDTH = 120
 
 -- The columns of the deals list. `width` is in pixels.
 local COLUMNS = {
-    { key = "name", title = "Item", width = 204, align = "LEFT" },
+    { key = "name", title = "Item", width = 304, align = "LEFT" },
     { key = "price", title = "Price", width = 66, align = "RIGHT" },
     { key = "reference", title = "Usual", width = 66, align = "RIGHT" },
     { key = "discount", title = "Off", width = 38, align = "RIGHT" },
@@ -291,6 +291,12 @@ local function showTooltip(row)
     pcall(function()
         GameTooltip:SetOwner(row, "ANCHOR_CURSOR")
         GameTooltip:SetHyperlink("item:" .. row.deal.itemID)
+        if mode ~= "deals" then
+            -- The row's full text, in case the window cut it short.
+            local _, rowText = current()
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine(rowText(row.deal), 1, 1, 1, true)
+        end
         if mode == "deals" then
             GameTooltip:AddLine(" ")
             GameTooltip:AddLine("Right-click to never see this item again.", 0.6, 0.6, 0.6)
