@@ -47,7 +47,7 @@ jobs:
           BNET_CLIENT_SECRET: ${{ secrets.BNET_CLIENT_SECRET }}
           BNET_REGION: eu
           MAGPIE_RULESET_ID: "2"
-          MAGPIE_HOUSES: "113,114"
+          MAGPIE_HOUSES: "114"
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             python3 tools/collector.py --data data --dry-run

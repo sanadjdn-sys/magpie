@@ -1,17 +1,9 @@
--- Chat commands. Everything here only reads and prints.
+-- Chat commands. Each one runs only when the player types it. "buy" is the
+-- typed twin of the window's button: one command, one step, one item.
 
 local _, ns = ...
 
-local function itemLabel(itemID)
-    local name
-    if C_Item and C_Item.GetItemNameByID then
-        name = C_Item.GetItemNameByID(itemID)
-    end
-    if name then
-        return ("|Hitem:%d|h[%s]|h"):format(itemID, name)
-    end
-    return ("|Hitem:%d|h[item %d]|h"):format(itemID, itemID)
-end
+local itemLabel = ns.ItemLabel
 
 -- "18 hours of data" while history is young, "9 days of data" after that.
 local function historyText(days, hours)
@@ -94,8 +86,74 @@ local function setHouse(argument)
     end
 end
 
+local function scan()
+    ns.Buy.Reset()
+    local ok, problem = ns.Scanner.Start()
+    if ok then
+        ns.Print("scanning. Keep the auction house open, it takes about a minute.")
+    else
+        ns.Print(problem .. ".")
+    end
+end
+
+-- The scan's deals in chat, for when the window is not wanted.
+local function showFound()
+    local deals = ns.Scanner.Deals()
+    if not ns.Scanner.ScannedAt() then
+        ns.Print("no scan yet. Open the auction house and type /magpie scan.")
+        return
+    end
+    local shown = math.min(#deals, ns.settings.dealsShown)
+    ns.Print(("%d deals from the last scan, top %d:"):format(#deals, shown))
+    for index = 1, shown do
+        print(("  %d. %s"):format(index, ns.UI.RowText(deals[index])))
+    end
+    if shown > 0 then
+        print("  /magpie check <number> looks one up, then /magpie buy <number> buys it.")
+    end
+end
+
+local function step(argument, wanted)
+    local deal = ns.Scanner.Deals()[tonumber(argument) or 0]
+    if not deal then
+        ns.Print("no deal with that number. /magpie found lists them.")
+        return
+    end
+    if wanted == "check" then
+        local ok, problem = ns.Buy.Check(deal)
+        if not ok then ns.Print(problem .. ".") end
+        return
+    end
+    if deal.stage ~= "ready" and deal.stage ~= "confirm" then
+        ns.Print("check it first with /magpie check " .. argument .. ".")
+        return
+    end
+    local ok = ns.UI.Click(deal)
+    if ok and deal.stage == "sent" then ns.Print("purchase sent.") end
+end
+
+-- Tells the chat-only player what a check or a price quote came back with.
+local lastStage = {}
+function ns.AnnounceStage(deal)
+    if lastStage.deal == deal and lastStage.stage == deal.stage then return end
+    lastStage.deal, lastStage.stage = deal, deal.stage
+    if ns.UI.IsShown() then return end -- the window already shows it
+    if deal.stage == "ready" then
+        ns.Print(ns.UI.RowText(deal) .. ". " .. ns.UI.ButtonLabel(deal) .. "?")
+    elseif deal.stage == "confirm" then
+        ns.Print(ns.UI.ButtonLabel(deal) .. "? Type the buy command again to confirm.")
+    elseif deal.stage == "failed" then
+        ns.Print(ns.UI.RowText(deal))
+    end
+end
+
 local function help()
     ns.Print("commands:")
+    print("  /magpie              open or close the deals window")
+    print("  /magpie scan         scan the auction house for deals")
+    print("  /magpie found        list the deals from the last scan")
+    print("  /magpie check <n>    look up deal n's live listings")
+    print("  /magpie buy <n>      buy deal n after checking it")
     print("  /magpie deals        leads from the cloud price file")
     print("  /magpie price <item> market value for an item id or link")
     print("  /magpie house <id>   choose which auction house's prices to use")
@@ -106,7 +164,15 @@ SLASH_MAGPIE1 = "/magpie"
 SlashCmdList["MAGPIE"] = function(input)
     local command, argument = (input or ""):match("^%s*(%S*)%s*(.-)%s*$")
     command = (command or ""):lower()
-    if command == "deals" then
+    if command == "" or command == "show" then
+        ns.UI.Toggle()
+    elseif command == "scan" then
+        scan()
+    elseif command == "found" then
+        showFound()
+    elseif command == "check" or command == "buy" then
+        step(argument, command)
+    elseif command == "deals" then
         showDeals()
     elseif command == "price" then
         showPrice(argument)

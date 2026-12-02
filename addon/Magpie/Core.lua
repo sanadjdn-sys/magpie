@@ -1,24 +1,25 @@
 -- Magpie: shared namespace, settings and small helpers.
 --
 -- Magpie never buys, bids, posts or cancels by itself. Anything that spends
--- gold happens only from a click or key press made by the player.
+-- gold happens only from a click or typed command made by the player.
 
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.1.0"
+ns.version = "0.2.0"
 
 -- All prices are in copper.
 ns.defaults = {
     house = nil,             -- auction house id from the price file; nil picks automatically
     maxPriceRatio = 0.60,    -- flag when price is at or below this share of market value
     minProfit = 10000,       -- per auction, after the cut and deposit (1g)
-    minHours = 18,           -- hourly snapshots of history needed before trusting a value
+    minHours = 12,           -- hourly snapshots of history needed before trusting a value
     auctionCut = 0.05,       -- share the auction house keeps on a sale
     depositPerUnit = 0,      -- listing deposit to subtract, per unit
     maxSpendPerItem = 500000, -- never flag a single purchase above this (50g)
     maxDataAgeHours = 6,     -- warn when the price file is older than this
     dealsShown = 15,
+    showWithAuctionHouse = true, -- open the deals window with the auction house
 }
 
 function ns.InitSettings()
@@ -53,6 +54,18 @@ function ns.FormatMoney(copper)
         return ("%s%ds %02dc"):format(sign, silver, rest)
     end
     return ("%s%dc"):format(sign, rest)
+end
+
+-- A clickable chat link, with the name when the client already knows it.
+function ns.ItemLabel(itemID)
+    local name
+    if C_Item and C_Item.GetItemNameByID then
+        name = C_Item.GetItemNameByID(itemID)
+    end
+    if name then
+        return ("|Hitem:%d|h[%s]|h"):format(itemID, name)
+    end
+    return ("|Hitem:%d|h[item %d]|h"):format(itemID, itemID)
 end
 
 local frame = CreateFrame("Frame")
