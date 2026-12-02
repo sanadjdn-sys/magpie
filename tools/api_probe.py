@@ -8,6 +8,7 @@ Environment:
   BNET_CLIENT_ID, BNET_CLIENT_SECRET  developer client from develop.battle.net
   BNET_REGION                         eu (default), us, kr or tw
   MAGPIE_RULESET                      ruleset name to look for (default: Normal)
+  MAGPIE_HOUSE_FILTER                 only download houses whose name contains this
 
 Uses only the Python standard library.
 """
@@ -21,12 +22,14 @@ import urllib.request
 
 REGION = os.environ.get("BNET_REGION", "eu").lower()
 WANTED_RULESET = os.environ.get("MAGPIE_RULESET", "Normal").lower()
+HOUSE_FILTER = os.environ.get("MAGPIE_HOUSE_FILTER", "").lower()
 HOST = f"https://{REGION}.api.blizzard.com"
 NAMESPACE = f"dynamic-forever-{REGION}"
 LOCALE = "en_GB" if REGION == "eu" else "en_US"
 TIMEOUT = 120
 
 report = {"region": REGION, "namespace": NAMESPACE, "calls": []}
+raw = {}  # small responses printed whole, to learn their real shape
 lines = []
 
 
@@ -76,10 +79,12 @@ def get(token, path, namespace=NAMESPACE):
 
 
 def name_of(entry):
+    if not isinstance(entry, dict):
+        return ""
     name = entry.get("name")
     if isinstance(name, dict):
-        return name.get(LOCALE) or next(iter(name.values()), "")
-    return name or ""
+        return str(name.get(LOCALE) or name.get("name") or next(iter(name.values()), ""))
+    return str(name) if name else ""
 
 
 def first_list(body):
@@ -128,6 +133,21 @@ def main():
     status, _, index = get(token, "/data/wow/ruleset/index")
     _, rulesets = first_list(index)
     report["rulesets"] = [{"id": r.get("id"), "name": name_of(r)} for r in rulesets]
+    raw["ruleset index"] = index
+
+    # The index may only carry ids, so ask each ruleset for its own record
+    # and its own list of houses.
+    for ruleset in rulesets:
+        rid = ruleset.get("id")
+        if rid is None:
+            continue
+        _, _, detail = get(token, f"/data/wow/ruleset/{rid}")
+        raw[f"ruleset {rid}"] = detail
+        if isinstance(detail, dict) and not name_of(ruleset):
+            ruleset["name"] = detail.get("name") or detail.get("type") or detail.get("category")
+        _, _, own_houses = get(token, f"/data/wow/ruleset/{rid}/auctions/")
+        raw[f"ruleset {rid} houses"] = own_houses
+    report["rulesets"] = [{"id": r.get("id"), "name": name_of(r)} for r in rulesets]
 
     chosen = None
     for ruleset in rulesets:
@@ -153,6 +173,8 @@ def main():
     for house in houses:
         house_id = house.get("id")
         if house_id is None:
+            continue
+        if HOUSE_FILTER and HOUSE_FILTER not in name_of(house).lower():
             continue
         entry = {"house": house_id, "name": name_of(house)}
         for kind, suffix in (("items", ""), ("commodities", "/commodities")):
@@ -210,6 +232,13 @@ def main():
         else:
             continue
         break
+
+    for label, body in raw.items():
+        out()
+        out(f"### Raw: {label}")
+        out("```json")
+        out(json.dumps(body, indent=1)[:2500])
+        out("```")
 
     with open("api-probe-report.json", "w") as handle:
         json.dump(report, handle, indent=2)
