@@ -69,13 +69,16 @@ repository does not grow.
 and lists what is priced far below its market value.
 
 Install: copy `addon/Magpie` into `Interface/AddOns`, then run
-`Update prices.bat` inside it (`update-prices.command` on macOS) to fetch the
-newest `AppData.lua` from the `data` branch. Run it again whenever you want
-fresh prices, then `/reload` if the game is open. On Windows, run
-`Install auto-update.bat` once to have it run every hour in the background;
-`Remove auto-update.bat` undoes that. An addon cannot download anything
-itself, which is why this runs outside the game. While the repository is
-private the script needs the GitHub CLI signed in (`gh auth login`).
+`Install auto-update.bat` inside it once (Windows). From then on a scheduled
+task runs `Update prices.bat` every hour. That script downloads the addon's
+own files from the `release` branch and the newest `AppData.lua` from the
+`data` branch, so neither needs installing by hand again. `/reload` picks
+up whatever arrived. `Remove auto-update.bat` undoes it, and on macOS
+`update-prices.command` does one update when run. An addon cannot download
+anything itself, which is why this runs outside the game.
+
+The `release` branch is what players receive. It is moved forward to `main`
+by hand when a build is ready: `git push origin main:release`.
 
 In game, open the auction house. The Magpie window opens with it.
 
