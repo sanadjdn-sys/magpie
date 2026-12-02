@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: Magpie Probe
+## Notes: Phase 0 diagnostics for Magpie. Logs how the auction house API behaves. Buys nothing.
+## Version: 0.1.0
+## SavedVariables: MagpieProbeDB
+
+MagpieProbe.lua
