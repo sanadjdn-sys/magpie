@@ -9,7 +9,8 @@ ns.UI = UI
 
 local ROWS = 12
 local ROW_HEIGHT = 22
-local WIDTH = 680
+local WIDTH = 700
+local SCROLL_WIDTH = 14
 local BUTTON_WIDTH = 120
 
 -- The columns of the deals list. `width` is in pixels.
@@ -28,7 +29,7 @@ local QUALITY = {
     [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd", [4] = "a335ee", [5] = "ff8000",
 }
 
-local window, statusText, scanButton
+local window, statusText, scanButton, scrollBar
 local modeButtons, headers = {}, {}
 local mode = "deals" -- "deals" lists scan results, "sell" the bags, "craft" crafting flips
 local rows = {}
@@ -316,11 +317,7 @@ local function build()
         savePosition()
     end)
     window:EnableMouseWheel(true)
-    window:SetScript("OnMouseWheel", function(_, delta)
-        local last = math.max(0, #(current()) - ROWS)
-        offset = math.max(0, math.min(last, offset - delta))
-        UI.Refresh()
-    end)
+    window:SetScript("OnMouseWheel", function(_, delta) UI.ScrollTo(offset - delta) end)
     if not styled then
         local shade = window:CreateTexture(nil, "BACKGROUND")
         shade:SetAllPoints()
@@ -373,9 +370,30 @@ local function build()
         x = x + column.width + 6
     end
 
+    -- The scroll bar beside the rows. Dragging it or turning the mouse
+    -- wheel moves the list.
+    scrollBar = CreateFrame("Slider", nil, window)
+    scrollBar:SetOrientation("VERTICAL")
+    scrollBar:SetSize(SCROLL_WIDTH, ROWS * ROW_HEIGHT)
+    scrollBar:SetPoint("TOPRIGHT", window, "TOPRIGHT", -12, -56 - ROW_HEIGHT)
+    scrollBar:SetMinMaxValues(0, 0)
+    scrollBar:SetValueStep(1)
+    if scrollBar.SetObeyStepOnDrag then scrollBar:SetObeyStepOnDrag(true) end
+    local track = scrollBar:CreateTexture(nil, "BACKGROUND")
+    track:SetAllPoints()
+    track:SetColorTexture(0, 0, 0, 0.5)
+    local thumb = scrollBar:CreateTexture(nil, "OVERLAY")
+    thumb:SetColorTexture(0.85, 0.7, 0.3, 0.9)
+    thumb:SetSize(SCROLL_WIDTH, 36)
+    scrollBar:SetThumbTexture(thumb)
+    scrollBar:SetScript("OnValueChanged", function(_, value)
+        local wanted = math.floor((tonumber(value) or 0) + 0.5)
+        if wanted ~= offset then UI.ScrollTo(wanted) end
+    end)
+
     for index = 1, ROWS do
         local row = CreateFrame("Frame", nil, window)
-        row:SetSize(WIDTH - 24, ROW_HEIGHT)
+        row:SetSize(WIDTH - 24 - SCROLL_WIDTH - 6, ROW_HEIGHT)
         row:SetPoint("TOPLEFT", window, "TOPLEFT", 12, -56 - index * ROW_HEIGHT)
         if index % 2 == 0 then
             local stripe = row:CreateTexture(nil, "BACKGROUND")
@@ -444,12 +462,28 @@ local function drawHeaders()
     end
 end
 
+-- Moves the list so that entry `wanted + 1` is the first row shown.
+function UI.ScrollTo(wanted)
+    local last = math.max(0, #(current()) - ROWS)
+    offset = math.max(0, math.min(last, math.floor(tonumber(wanted) or 0)))
+    UI.Refresh()
+    return offset
+end
+
+function UI.Offset() return offset end
+
 function UI.Refresh()
     if not window or not window:IsShown() then return end
     statusText:SetText(UI.StatusLine())
     drawHeaders()
     local entries, rowText, buttonLabel = current()
-    offset = math.max(0, math.min(offset, math.max(0, #entries - ROWS)))
+    local last = math.max(0, #entries - ROWS)
+    offset = math.max(0, math.min(offset, last))
+    if scrollBar then
+        scrollBar:SetMinMaxValues(0, last)
+        scrollBar:SetValue(offset)
+        if last > 0 then scrollBar:Show() else scrollBar:Hide() end
+    end
     for index, row in ipairs(rows) do
         local entry = entries[index + offset]
         row.deal = entry

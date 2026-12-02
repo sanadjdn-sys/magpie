@@ -531,6 +531,20 @@ def test_polish(files):
     assert order() == [6000, 818, 2589], "A to Z: item 6000, item 818, Linen Cloth"
     assert scan() == [818, 2589, 6000] and ns.UI.Sorted()[0] is None, "a new scan goes back to best first"
 
+    # Scrolling: the wheel and the scroll bar both move the list, within its ends.
+    assert ns.UI.ScrollTo(5) == 0, "three deals fit, so there is nothing to scroll"
+    lua.execute("""for i = 1, 20 do
+        ah.browse[#ah.browse + 1] = { itemKey = { itemID = 2589, itemLevel = 100 + i, itemSuffix = 0 },
+            minPrice = 40000 + i, totalQuantity = 1 }
+    end""")
+    g.slash("scan")
+    for _ in range(12):
+        g.page()
+    assert len(order()) == 23
+    assert ns.UI.ScrollTo(4) == 4 and ns.UI.ScrollTo(99) == 11 and ns.UI.ScrollTo(-3) == 0
+    lua.execute("for i = 1, 20 do table.remove(ah.browse) end")
+    assert scan() == [818, 2589, 6000] and ns.UI.Offset() == 0
+
     # The window remembers where it was dragged to.
     assert ns.UI.RestorePosition() is False
     lua.execute('MagpieDB.window = { point = "TOPLEFT", relativePoint = "TOPLEFT", x = 40, y = -60 }')
