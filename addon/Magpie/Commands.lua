@@ -13,6 +13,12 @@ local function itemLabel(itemID)
     return ("|Hitem:%d|h[item %d]|h"):format(itemID, itemID)
 end
 
+-- "18 hours of data" while history is young, "9 days of data" after that.
+local function historyText(days, hours)
+    if days < 3 then return ("%d hours of data"):format(hours) end
+    return ("%d days of data"):format(days)
+end
+
 local function showDeals()
     if ns.Data.Count() == 0 then
         ns.Print("no price data loaded.")
@@ -32,10 +38,10 @@ local function showDeals()
         #deals, ns.Data.AgeText(), shown))
     for index = 1, shown do
         local deal = deals[index]
-        print(("  %d. %s  %s, usually %s (%d%% off), profit about %s, %d days of data"):format(
+        print(("  %d. %s  %s, usually %s (%d%% off), profit about %s, %s"):format(
             index, itemLabel(deal.itemID), ns.FormatMoney(deal.unitPrice),
             ns.FormatMoney(deal.reference), math.floor(deal.discount * 100 + 0.5),
-            ns.FormatMoney(deal.profit), deal.days))
+            ns.FormatMoney(deal.profit), historyText(deal.days, deal.hours)))
     end
 end
 
@@ -50,8 +56,9 @@ local function showPrice(argument)
         ns.Print("no price history for " .. itemLabel(itemID) .. ".")
         return
     end
-    ns.Print(("%s: market value %s over %d days, lowest now %s, %d listed."):format(
-        itemLabel(itemID), ns.FormatMoney(record.marketValue), record.days,
+    ns.Print(("%s: market value %s from %s, lowest now %s, %d listed."):format(
+        itemLabel(itemID), ns.FormatMoney(record.marketValue),
+        historyText(record.days, record.hours),
         record.min > 0 and ns.FormatMoney(record.min) or "none", record.quantity))
 end
 
@@ -64,8 +71,8 @@ local function showStatus()
             .. ". Choose one with /magpie house <id>.")
     end
     local s = ns.settings
-    ns.Print(("flagging at %d%% of market value or less, profit of %s or more, %d+ days of data."):format(
-        math.floor(s.maxPriceRatio * 100 + 0.5), ns.FormatMoney(s.minProfit), s.minDays))
+    ns.Print(("flagging at %d%% of market value or less, profit of %s or more, %d+ hours of data."):format(
+        math.floor(s.maxPriceRatio * 100 + 0.5), ns.FormatMoney(s.minProfit), s.minHours))
 end
 
 local function setHouse(argument)

@@ -56,8 +56,8 @@ lowest price, a low-end price and a quantity per item, and keeps 30 days of
 daily values. The result is published on the `data` branch:
 
 - `AppData.lua` is the file the addon loads. Per item it holds a market value
-  (the median of the last 14 daily values), the number of days of data, and
-  the latest lowest price, low-end price and quantity. Prices are in copper.
+  (the median of the last 14 daily values), the days and hourly snapshots of
+  data behind it, and the latest lowest price, low-end price and quantity. Prices are in copper.
 - `daily/` and `hours/` hold the history the next run builds on.
 
 The `data` branch is a single commit that each run replaces, so the

@@ -1,6 +1,6 @@
 -- Reads the price file written by the cloud collector (AppData.lua).
 --
--- Each house carries one string of "id,marketValue,days,min,low,quantity"
+-- Each house carries one string of "id,marketValue,days,min,low,quantity,hours"
 -- records separated by ";". It is parsed once, at load.
 
 local _, ns = ...
@@ -8,24 +8,32 @@ local _, ns = ...
 local Data = {}
 ns.Data = Data
 
-local items = {}   -- [itemID] = { marketValue, days, min, low, quantity }
+local items = {}   -- [itemID] = { marketValue, days, min, low, quantity, hours }
 local count = 0
 local house, snapshot
 
-local SUPPORTED_VERSION = 1
+-- Version 1 records have six fields. Version 2 adds a seventh, the number
+-- of hourly snapshots the item was seen in.
+local SUPPORTED = { [1] = true, [2] = true }
 
 local function parse(encoded)
     local parsed, total = {}, 0
-    for id, value, days, min, low, quantity in
-        encoded:gmatch("(%d+),(%d+),(%d+),(%d+),(%d+),(%d+)") do
-        parsed[tonumber(id)] = {
-            marketValue = tonumber(value),
-            days = tonumber(days),
-            min = tonumber(min),
-            low = tonumber(low),
-            quantity = tonumber(quantity),
-        }
-        total = total + 1
+    for record in encoded:gmatch("[^;]+") do
+        local id, value, days, min, low, quantity, hours =
+            record:match("^(%d+),(%d+),(%d+),(%d+),(%d+),(%d+),?(%d*)$")
+        if id then
+            days = tonumber(days)
+            parsed[tonumber(id)] = {
+                marketValue = tonumber(value),
+                days = days,
+                min = tonumber(min),
+                low = tonumber(low),
+                quantity = tonumber(quantity),
+                -- Old files carry no hour count; a day seen is at least one hour.
+                hours = tonumber(hours) or days,
+            }
+            total = total + 1
+        end
     end
     return parsed, total
 end
@@ -51,7 +59,7 @@ function Data.Load(appData)
     if type(appData) ~= "table" or type(appData.houses) ~= "table" then
         return false, "price file missing"
     end
-    if appData.version ~= SUPPORTED_VERSION then
+    if not SUPPORTED[appData.version] then
         return false, "price file version " .. tostring(appData.version) .. " not supported"
     end
     local chosen = chooseHouse(appData.houses, ns.settings and ns.settings.house)
