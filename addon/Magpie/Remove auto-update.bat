@@ -1,4 +1,5 @@
 @echo off
-rem Removes the hourly price update task created by "Install auto-update.bat".
+rem Removes the hourly and sign-in updates set up by "Install auto-update.bat".
 schtasks /delete /f /tn "Magpie price update"
+del /q "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Magpie update.bat" 2>nul
 pause

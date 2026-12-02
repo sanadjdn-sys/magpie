@@ -70,7 +70,8 @@ and lists what is priced far below its market value.
 
 Install: copy `addon/Magpie` into `Interface/AddOns`, then run
 `Install auto-update.bat` inside it once (Windows). From then on a scheduled
-task runs `Update prices.bat` every hour. That script downloads the addon's
+task runs `Update prices.bat` every hour, and a launcher in the Startup
+folder runs it at each Windows sign-in. That script downloads the addon's
 own files from the `release` branch and the newest `AppData.lua` from the
 `data` branch, so neither needs installing by hand again. `/reload` picks
 up whatever arrived. `Remove auto-update.bat` undoes it, and on macOS
