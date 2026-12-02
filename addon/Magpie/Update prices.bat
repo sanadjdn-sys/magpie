@@ -15,7 +15,7 @@ rmdir /s /q "%TMPD%" 2>nul
 mkdir "%TMPD%" 2>nul
 curl -fsSL -o "%TMPD%\release.zip" "https://github.com/%REPO%/archive/refs/heads/release.zip" 2>nul
 if exist "%TMPD%\release.zip" tar -xf "%TMPD%\release.zip" -C "%TMPD%" 2>nul
-if exist "%NEW%\Magpie.toc" robocopy "%NEW%" . *.lua *.toc *.tga /XF AppData.lua /NJH /NJS /NFL /NDL /NP >nul
+if exist "%NEW%\Magpie.toc" robocopy "%NEW%" . *.lua *.toc *.tga *.ico /XF AppData.lua /NJH /NJS /NFL /NDL /NP >nul
 if exist "%NEW%\Magpie.toc" (echo Addon files are up to date.) else (echo Could not check for a new addon version. Carrying on with prices.)
 
 rem --- Price file, from the data branch. ---
@@ -32,5 +32,7 @@ if errorlevel 1 (
 move /y AppData.new AppData.lua >nul
 echo Prices updated. Type /reload in game if you are already logged in.
 if "%~1"=="" timeout /t 5 >nul
+rem Give the desktop shortcut Magpie's icon if it has not got it yet.
+if exist icon.ico powershell -NoProfile -Command "$p=[Environment]::GetFolderPath('Desktop')+'\Update Magpie.lnk';if(Test-Path $p){$s=(New-Object -ComObject WScript.Shell).CreateShortcut($p);if($s.IconLocation -notlike '*icon.ico*'){$s.IconLocation='%~dp0icon.ico';$s.Save()}}" >nul 2>nul
 rem Last line on purpose: it may replace this very file, so nothing can follow it.
 copy /y "%NEW%\*.bat" . >nul 2>nul & if /i "%~1"=="task" (exit 0) else (exit /b 0)
