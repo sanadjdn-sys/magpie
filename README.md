@@ -102,6 +102,13 @@ Known limits: an item id that comes in several versions (random stats) shares
 one average, and is marked in the list. Cheap stackable goods are only flagged
 when a single unit clears the minimum profit.
 
+## Data source
+
+Price data comes from Blizzard Entertainment's Game Data API and is provided
+as is. Magpie is a free fan project. It is not affiliated with or endorsed by
+Blizzard Entertainment. No price history older than 30 days is kept, and the
+project collects no personal data.
+
 ### Tests
 
 ```
