@@ -11,7 +11,8 @@ local ROWS = 12
 local ROW_HEIGHT = 22
 local WIDTH = 560
 
-local window, statusText, scanButton
+local window, statusText, scanButton, modeButton
+local mode = "deals" -- "deals" lists scan results, "sell" lists the bags
 local rows = {}
 local offset = 0
 
@@ -76,8 +77,44 @@ function UI.Click(deal)
     return false, problem
 end
 
+-- What the window is listing, and how to draw and click one row of it.
+local function current()
+    if mode == "sell" then
+        return ns.Sell.List(), ns.Sell.RowText, ns.Sell.ButtonLabel, function(entry)
+            local ok, problem = ns.Sell.Post(entry)
+            if not ok and problem then ns.Print(problem .. ".") end
+            return ok, problem
+        end
+    end
+    return ns.Scanner.Deals(), UI.RowText, UI.ButtonLabel, UI.Click
+end
+
+function UI.Mode() return mode end
+
+-- Switches between the deals list and the bags. Looking through the bags
+-- only reads them.
+function UI.SetMode(wanted)
+    mode = wanted == "sell" and "sell" or "deals"
+    offset = 0
+    if mode == "sell" then
+        local found, problem = ns.Sell.Refresh()
+        if not found then
+            ns.Print(problem .. ".")
+            mode = "deals"
+        end
+    end
+    if modeButton then modeButton:SetText(mode == "sell" and "Deals" or "Sell") end
+    UI.Refresh()
+    return mode
+end
+
 function UI.StatusLine()
     local scanner = ns.Scanner
+    if mode == "sell" then
+        local count = #ns.Sell.List()
+        if count == 0 then return "Nothing in your bags has a known price." end
+        return ("%d things in your bags you could post. One click posts one stack."):format(count)
+    end
     if scanner.IsScanning() then
         return ("Scanning, page %d ..."):format(scanner.Pages())
     end
@@ -129,7 +166,7 @@ local function build()
     window:SetScript("OnDragStop", window.StopMovingOrSizing)
     window:EnableMouseWheel(true)
     window:SetScript("OnMouseWheel", function(_, delta)
-        local last = math.max(0, #ns.Scanner.Deals() - ROWS)
+        local last = math.max(0, #(current()) - ROWS)
         offset = math.max(0, math.min(last, offset - delta))
         UI.Refresh()
     end)
@@ -148,12 +185,20 @@ local function build()
     scanButton:SetText("Scan")
     scanButton:SetScript("OnClick", function()
         ns.Buy.Reset()
+        if mode ~= "deals" then UI.SetMode("deals") end
         local ok, problem = ns.Scanner.Start()
         if not ok then ns.Print(problem .. ".") end
     end)
 
+    modeButton = makeButton(window, 60)
+    modeButton:SetPoint("LEFT", scanButton, "RIGHT", 6, 0)
+    modeButton:SetText("Sell")
+    modeButton:SetScript("OnClick", function()
+        UI.SetMode(mode == "sell" and "deals" or "sell")
+    end)
+
     statusText = window:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    statusText:SetPoint("LEFT", scanButton, "RIGHT", 10, 0)
+    statusText:SetPoint("LEFT", modeButton, "RIGHT", 10, 0)
     statusText:SetPoint("RIGHT", window, "RIGHT", -12, 0)
     statusText:SetJustifyH("LEFT")
 
@@ -169,7 +214,10 @@ local function build()
         row.text:SetJustifyH("LEFT")
         if row.text.SetWordWrap then row.text:SetWordWrap(false) end
         row.button:SetScript("OnClick", function()
-            if row.deal then UI.Click(row.deal) end
+            if row.deal then
+                local _, _, _, click = current()
+                click(row.deal)
+            end
         end)
         row:EnableMouse(true)
         row:SetScript("OnEnter", function()
@@ -191,14 +239,14 @@ end
 function UI.Refresh()
     if not window or not window:IsShown() then return end
     statusText:SetText(UI.StatusLine())
-    local deals = ns.Scanner.Deals()
-    offset = math.max(0, math.min(offset, math.max(0, #deals - ROWS)))
+    local entries, rowText, buttonLabel = current()
+    offset = math.max(0, math.min(offset, math.max(0, #entries - ROWS)))
     for index, row in ipairs(rows) do
-        local deal = deals[index + offset]
-        row.deal = deal
-        if deal then
-            row.text:SetText(UI.RowText(deal))
-            local label = UI.ButtonLabel(deal)
+        local entry = entries[index + offset]
+        row.deal = entry
+        if entry then
+            row.text:SetText(rowText(entry))
+            local label = buttonLabel(entry)
             if label then
                 row.button:SetText(label)
                 row.button:Show()

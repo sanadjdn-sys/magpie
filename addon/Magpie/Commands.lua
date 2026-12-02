@@ -205,6 +205,41 @@ function ns.AnnounceStage(deal)
     end
 end
 
+-- The bags in chat: what could be posted and at what price.
+local function showSell()
+    local found, problem = ns.Sell.Refresh()
+    if not found then
+        ns.Print(problem .. ".")
+        return
+    end
+    if #found == 0 then
+        ns.Print("nothing in your bags has a known price.")
+        return
+    end
+    local shown = math.min(#found, ns.settings.dealsShown)
+    ns.Print(("%d things you could post, top %d:"):format(#found, shown))
+    for index = 1, shown do
+        print(("  %d. %s"):format(index, ns.Sell.RowText(found[index])))
+    end
+    print("  /magpie post <number> posts one. Add a price in gold to use your own: /magpie post 2 14.5")
+end
+
+local function post(argument)
+    local index, gold = (argument or ""):match("^(%d+)%s*([%d%.]*)$")
+    local entry = ns.Sell.List()[tonumber(index) or 0]
+    if not entry then
+        ns.Print("no item with that number. /magpie sell lists them.")
+        return
+    end
+    local price = tonumber(gold) and math.floor(tonumber(gold) * 10000 + 0.5) or nil
+    local ok, problem = ns.Sell.Post(entry, price)
+    if not ok then
+        ns.Print(problem .. ".")
+    elseif entry.stage == "confirm" then
+        ns.Print("the game wants a confirmation. Type the same command again.")
+    end
+end
+
 local function help()
     ns.Print("commands:")
     print("  /magpie              open or close the deals window")
@@ -215,6 +250,8 @@ local function help()
     print("  /magpie deals        leads from the cloud price file")
     print("  /magpie price <item> market value for an item id or link")
     print("  /magpie house <id>   choose which auction house's prices to use")
+    print("  /magpie sell         what in your bags could be posted, with prices")
+    print("  /magpie post <n>     post item n from that list")
     print("  /magpie set          show or change the deal settings")
     print("  /magpie log          what you bought through Magpie and the expected profit")
     print("  /magpie status       what is loaded and the current settings")
@@ -242,6 +279,10 @@ SlashCmdList["MAGPIE"] = function(input)
         setHouse(argument)
     elseif command == "set" then
         setSetting(argument)
+    elseif command == "sell" then
+        showSell()
+    elseif command == "post" then
+        post(argument)
     elseif command == "log" then
         if argument == "clear" then
             ns.Ledger.Clear()

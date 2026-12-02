@@ -92,6 +92,12 @@ In game, open the auction house. The Magpie window opens with it.
    auction. Stackable goods ask the game for a quote first and need a
    **Confirm** click.
 
+The **Sell** button switches the list to your bags: every unbound item with
+a known price, a suggested price, and a **Post** button that posts that one
+stack. The suggestion is just under the lowest listing when that listing is
+near or above the usual price, and the usual price otherwise.
+`/magpie sell` and `/magpie post <n> [gold]` do the same from chat.
+
 Nothing is bought, looked up or scanned without a click or a typed command,
 and each click does one step for one item. A scan never repeats by itself.
 

@@ -76,6 +76,18 @@ C_AuctionHouse = {
     ConfirmCommoditiesPurchase = function(id, n) note("ConfirmCommoditiesPurchase", id, n) end,
     CancelCommoditiesPurchase = function() note("CancelCommoditiesPurchase") end,
 }
+-- Fake bags: bags[bag][slot] = { itemID, stackCount, isBound, hyperlink }.
+bags = { [0] = {} }
+C_Container = {
+    GetContainerNumSlots = function(bag) return bags[bag] and 4 or 0 end,
+    GetContainerItemInfo = function(bag, slot) return bags[bag] and bags[bag][slot] end,
+}
+ItemLocation = { CreateFromBagAndSlot = function(_, bag, slot) return "bag" .. bag .. "slot" .. slot end }
+copperOK = true
+C_AuctionHouse.SupportsCopperValues = function() return copperOK end
+C_AuctionHouse.PostItem = function(...) note("PostItem", ...) end
+C_AuctionHouse.PostCommodity = function(...) note("PostCommodity", ...); return true end
+C_AuctionHouse.ConfirmPostCommodity = function(...) note("ConfirmPostCommodity", ...) end
 function page(event)
     ah.served = math.min(#ah.browse, ah.served + 2)
     fire(event or "AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
@@ -345,6 +357,82 @@ def test_versions_and_sales(files):
     assert g.MagpieDB.settings.minSalesPerDay == 0.3
 
 
+def test_selling(files):
+    """Relisting help: price suggestions and one post per click."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    g = lua.globals()
+    lua.execute(f"""MagpieAppData = {{ version = 2, generated = clock, region = "eu", houses = {{
+        [114] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}",
+            versions = "818:501,900000,14,0,0,0,300" }} }} }}""")
+    ns = load_addon(lua, files)
+    g.fire("ADDON_LOADED", "Magpie")
+    g.output()
+    count = lambda name: len(list(g.calls(name).values()))
+
+    assert ns.Sell.VersionFromLink("|cff1eff00|Hitem:818::::::::20:0::1:1:501:::|h[x]|h|r") == 501
+    assert ns.Sell.VersionFromLink("|Hitem:3041::::::::1:1484:::::::::|h[y]|h") is None
+    assert ns.Sell.VersionFromLink(None) is None
+
+    suggest = lambda value, low: ns.Sell.Suggest(lua.eval(f"{{ marketValue = {value}, min = {low} }}"))
+    assert suggest(100000, 0) == 100000, "nothing listed: the usual price"
+    assert suggest(100000, 90000) == 89999, "just under a nearby lowest listing"
+    assert suggest(100000, 120000) == 119999, "and under a higher one"
+    assert suggest(100000, 40000) == 100000, "a dumped listing is not chased down"
+    g.copperOK = False
+    assert suggest(100000, 90050) == 89900 and suggest(123456, 0) == 123400
+    g.copperOK = True
+
+    lua.execute("""bags[0] = {
+        { itemID = 2589, stackCount = 5, isBound = false },
+        { itemID = 2447, stackCount = 20, isBound = false },
+        { itemID = 1210, stackCount = 1, isBound = true },
+        { itemID = 818, stackCount = 1, isBound = false, hyperlink = "|Hitem:818::::::::20:0::1:1:501:::|h[x]|h" },
+    }""")
+    g.slash("sell")
+    text = g.output()
+    assert "3 things you could post" in text and "[Linen" not in text, text
+    found = ns.Sell.List()
+    assert [(e.itemID, e.quantity, e.price) for e in found.values()] == [
+        (818, 1, 900000), (2589, 5, 100000), (2447, 20, 2000)], "bound items are skipped"
+    assert found[1].exact and ns.Sell.ButtonLabel(found[2]) == "Post 50g 00s 00c"
+    assert "Linen Cloth x5  post at 10g 00s 00c each" in ns.Sell.RowText(found[2])
+
+    assert ns.Sell.Post(found[2])[1] == "open the auction house first"
+    g.fire("AUCTION_HOUSE_SHOW")
+    assert count("PostItem") == 0 and count("PostCommodity") == 0, "looking at the bags posts nothing"
+
+    # The window's Sell view lists the same things; one click posts one stack.
+    assert ns.UI.SetMode("sell") == "sell" and "3 things in your bags" in ns.UI.StatusLine()
+    assert ns.Sell.Post(ns.Sell.List()[2]) is True
+    sent = list(g.calls("PostItem").values())
+    assert len(sent) == 1 and sent[0].args[1] == "bag0slot1" and sent[0].args[2] == 2
+    assert sent[0].args[3] == 5 and sent[0].args[4] is None and sent[0].args[5] == 100000
+    entry = ns.Sell.List()[2]
+    assert entry.stage == "sent" and ns.Sell.ButtonLabel(entry) is None
+    g.output()
+    g.fire("AUCTION_HOUSE_AUCTION_CREATED", 999)
+    assert entry.stage == "posted" and "posted" in g.output()
+
+    # Stackable goods, with the player's own price and the game's confirmation.
+    g.slash("post 3 0.5")
+    herb = ns.Sell.List()[3]
+    assert herb.stage == "confirm" and herb.price == 5000 and "confirmation" in g.output()
+    assert count("PostCommodity") == 1 and count("ConfirmPostCommodity") == 0
+    g.slash("post 3")
+    confirm = list(g.calls("ConfirmPostCommodity").values())
+    assert len(confirm) == 1 and confirm[0].args[3] == 20 and confirm[0].args[4] == 5000
+    assert herb.stage == "sent"
+
+    # An item that moved since the list was made is not posted.
+    lua.execute("bags[0][4] = nil")
+    g.slash("post 1")
+    assert "no longer in that bag slot" in g.output() and count("PostItem") == 1
+    g.slash("post 9")
+    assert "no item with that number" in g.output()
+    assert ns.UI.SetMode("deals") == "deals"
+
+
 def main():
     files = toc_files()
     assert files[0] == "AppData.lua" and all((ADDON / f).exists() for f in files)
@@ -484,6 +572,7 @@ def main():
 
     test_scan_and_buy(files)
     test_versions_and_sales(files)
+    test_selling(files)
     print("magpie addon: all checks passed")
 
 
