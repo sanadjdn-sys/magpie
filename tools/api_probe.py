@@ -9,6 +9,8 @@ Environment:
   BNET_REGION                         eu (default), us, kr or tw
   MAGPIE_RULESET                      ruleset name to look for (default: Normal)
   MAGPIE_HOUSE_FILTER                 only download houses whose name contains this
+  MAGPIE_SAMPLE_HOUSE                 house id to look at row by row
+  MAGPIE_SAMPLE_ITEMS                 comma-separated item ids to print every row of
 
 Uses only the Python standard library.
 """
@@ -23,6 +25,8 @@ import urllib.request
 REGION = os.environ.get("BNET_REGION", "eu").lower()
 WANTED_RULESET = os.environ.get("MAGPIE_RULESET", "Normal").lower()
 HOUSE_FILTER = os.environ.get("MAGPIE_HOUSE_FILTER", "").lower()
+SAMPLE_HOUSE = os.environ.get("MAGPIE_SAMPLE_HOUSE", "")
+SAMPLE_ITEMS = {int(i) for i in os.environ.get("MAGPIE_SAMPLE_ITEMS", "").split(",") if i.strip()}
 HOST = f"https://{REGION}.api.blizzard.com"
 NAMESPACE = f"dynamic-forever-{REGION}"
 LOCALE = "en_GB" if REGION == "eu" else "en_US"
@@ -112,6 +116,46 @@ def describe_listing(body):
     return info
 
 
+def variant_of(item):
+    """A short label for what distinguishes versions of the same item id."""
+    parts = []
+    for modifier in item.get("modifiers") or []:
+        if isinstance(modifier, dict):
+            parts.append(f"m{modifier.get('type')}={modifier.get('value')}")
+    if item.get("bonus_lists"):
+        parts.append("b" + "/".join(str(b) for b in item["bonus_lists"]))
+    return ",".join(parts)
+
+
+def describe_variants(kind, body):
+    """How items split into versions, and every row of the sampled items."""
+    _, rows = first_list(body)
+    versions, samples = {}, []
+    for row in rows:
+        item = row.get("item")
+        if not isinstance(item, dict) or "id" not in item:
+            continue
+        versions.setdefault(item["id"], set()).add(variant_of(item))
+        if item["id"] in SAMPLE_ITEMS and len(samples) < 120:
+            samples.append(row)
+    several = [len(v) for v in versions.values() if len(v) > 1]
+    out()
+    out(f"### Versions in house {SAMPLE_HOUSE} ({kind})")
+    out(f"- item ids: {len(versions):,}; with more than one version: {len(several):,}")
+    out(f"- id and version pairs: {sum(len(v) for v in versions.values()):,}")
+    if several:
+        out(f"- most versions for one id: {max(several)}")
+    keys = {}
+    for row in rows[:50000]:
+        for key in (row.get("item") or {}):
+            keys[key] = keys.get(key, 0) + 1
+    out(f"- item keys in the first 50,000 rows: {json.dumps(keys, sort_keys=True)}")
+    out("```json")
+    for row in rows[:3] + samples:
+        out(json.dumps(row, separators=(",", ":")))
+    out("```")
+
+
 def main():
     client_id = os.environ.get("BNET_CLIENT_ID")
     client_secret = os.environ.get("BNET_CLIENT_SECRET")
@@ -170,6 +214,7 @@ def main():
     report["houses"] = [{"id": h.get("id"), "name": name_of(h)} for h in houses]
 
     report["listings"] = []
+    deferred = []
     for house in houses:
         house_id = house.get("id")
         if house_id is None:
@@ -182,6 +227,8 @@ def main():
                 token, f"/data/wow/ruleset/{ruleset_id}/auctions/{house_id}{suffix}"
             )
             if status == 200 and isinstance(body, dict):
+                if str(house_id) == SAMPLE_HOUSE:
+                    deferred.append((kind, body))
                 entry[kind] = describe_listing(body)
                 entry[kind]["last_modified"] = record.get("last_modified")
                 entry[kind]["bytes"] = record.get("bytes")
@@ -232,6 +279,9 @@ def main():
         else:
             continue
         break
+
+    for kind, body in deferred:
+        describe_variants(kind, body)
 
     for label, body in raw.items():
         out()

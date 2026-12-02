@@ -26,6 +26,8 @@ jobs:
           BNET_REGION: eu
           MAGPIE_RULESET: Normal
           MAGPIE_HOUSE_FILTER: Horde
+          MAGPIE_SAMPLE_HOUSE: "114"
+          MAGPIE_SAMPLE_ITEMS: "3041,1483"
         run: python3 tools/api_probe.py
       - name: Keep the report
         if: always()
