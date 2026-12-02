@@ -9,7 +9,7 @@ Magpie has three parts, built in phases:
 | Part | Where it runs | Status |
 | --- | --- | --- |
 | `addon/` | In game | Phase 0 probe only |
-| `tools/` and `.github/workflows/` | GitHub Actions, hourly | Phase 0 API probe only |
+| `tools/` and `.github/workflows/` | GitHub Actions, hourly | API probe and price collector |
 | Updater | Your PC | Not started |
 
 ## Rules this project keeps
@@ -48,10 +48,26 @@ part buys anything or changes anything in game.
 3. Open the Actions tab, choose "API probe", and press "Run workflow".
 4. The run's summary page shows which rulesets and auction houses answered.
 
+## Price collector
+
+`tools/collector.py` runs every hour in the "Price collector" workflow. It
+downloads the auction snapshot for each configured house, reduces it to a
+lowest price, a low-end price and a quantity per item, and keeps 30 days of
+daily values. The result is published on the `data` branch:
+
+- `AppData.lua` is the file the addon loads. Per item it holds a market value
+  (the median of the last 14 daily values), the number of days of data, and
+  the latest lowest price, low-end price and quantity. Prices are in copper.
+- `daily/` and `hours/` hold the history the next run builds on.
+
+The `data` branch is a single commit that each run replaces, so the
+repository does not grow.
+
 ### Tests
 
 ```
 pip install lupa
 python3 tests/test_probe.py
 python3 tests/test_api_probe.py
+python3 tests/test_collector.py
 ```
