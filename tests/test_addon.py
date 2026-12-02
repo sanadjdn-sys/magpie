@@ -263,6 +263,7 @@ def main():
     g = lua.globals()
     g.fire("ADDON_LOADED", "Magpie")
     assert "no price data yet" in g.output()
+    assert g.MagpieDB.settings.house == 114, "new installs start on the EU Normal Horde house"
     g.slash("deals")
     assert "no price data loaded" in g.output()
 
@@ -274,11 +275,12 @@ def main():
         [113] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}" }},
         [114] = {{ snapshot = clock - 1800, days = 14, count = 1, items = "2589,5,14,5,5,1" }},  -- version 1 record
     }} }}""")
+    lua.execute("MagpieDB = { settings = { house = 113 } }")  # a saved choice is kept
     ns = load_addon(lua, files)
     g.fire("ADDON_LOADED", "Magpie")
     text = g.output()
     assert "price data loaded: 8 items, 30 min old" in text, text
-    assert ns.Data.House() == 113, "the larger house is picked by default"
+    assert ns.Data.House() == 113, "a saved house choice wins over the default"
     assert g.MagpieDB.settings.maxPriceRatio == 0.6
 
     assert ns.FormatMoney(123456) == "12g 34s 56c"

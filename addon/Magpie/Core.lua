@@ -10,7 +10,7 @@ ns.version = "0.2.0"
 
 -- All prices are in copper.
 ns.defaults = {
-    house = nil,             -- auction house id from the price file; nil picks automatically
+    house = 114,             -- auction house id from the price file (114: EU Normal Horde)
     maxPriceRatio = 0.60,    -- flag when price is at or below this share of market value
     minProfit = 10000,       -- per auction, after the cut and deposit (1g)
     minHours = 12,           -- hourly snapshots of history needed before trusting a value
