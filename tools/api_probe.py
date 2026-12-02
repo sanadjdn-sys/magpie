@@ -241,6 +241,33 @@ def main():
     get(token, "/data/wow/realm/index")
     get(token, "/data/wow/item/19019", namespace=f"static-forever-{REGION}")
 
+    # Crafting data, for flagging materials cheaper than what they make.
+    static = f"static-forever-{REGION}"
+    _, _, professions = get(token, "/data/wow/profession/index", namespace=static)
+    raw["profession index"] = professions
+    _, entries = first_list(professions)
+    for entry in entries[:2]:
+        pid = entry.get("id")
+        _, _, detail = get(token, f"/data/wow/profession/{pid}", namespace=static)
+        raw[f"profession {pid}"] = detail
+        _, tiers = first_list(detail)
+        for tier in tiers[:1]:
+            _, _, tier_body = get(
+                token, f"/data/wow/profession/{pid}/skill-tier/{tier.get('id')}", namespace=static)
+            raw[f"profession {pid} tier {tier.get('id')}"] = tier_body
+            recipe_id = None
+            for category in (tier_body or {}).get("categories") or []:
+                for recipe in category.get("recipes") or []:
+                    recipe_id = recipe.get("id")
+                    break
+                if recipe_id:
+                    break
+            if recipe_id:
+                _, _, recipe = get(token, f"/data/wow/recipe/{recipe_id}", namespace=static)
+                raw[f"recipe {recipe_id}"] = recipe
+    _, _, item = get(token, "/data/wow/item/2589", namespace=static)
+    raw["item 2589"] = item
+
     out()
     out("### Rulesets")
     for ruleset in report["rulesets"]:
