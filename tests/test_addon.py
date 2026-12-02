@@ -10,35 +10,93 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 ADDON = ROOT / "addon" / "Magpie"
 
 HARNESS = r"""
-local handler
 printed = {}
 clock = 1796240000
 function time() return clock end
+function GetTime() return clock end
 function print(msg) printed[#printed + 1] = tostring(msg) end
 SlashCmdList = {}
-C_Item = { GetItemNameByID = function(id) if id == 2589 then return "Linen Cloth" end end }
-function CreateFrame()
-    local f = {}
-    function f:RegisterEvent() end
-    function f:SetScript(_, fn) handler = fn end
-    return f
+money = 100000000
+function GetMoney() return money end
+Enum = { AuctionHouseSortOrder = { Buyout = 4 } }
+C_Timer = { After = function() end }
+C_Item = {
+    GetItemNameByID = function(id) if id == 2589 then return "Linen Cloth" end end,
+    GetItemInfo = function(id) if id == 7000 then return "x", nil, 1, 1, 1, "", "", 1, "", 1, 900 end end,
+}
+UIParent = {}
+
+-- Frames accept any method call. Scripts and shown state are remembered.
+frames = {}
+local frameMeta = { __index = function(self, key)
+    return function() end
+end }
+function CreateFrame(kind, name, parent, template)
+    if template == "MissingTemplate" then error("no such template") end
+    local f = { events = {}, scripts = {}, shown = true, kind = kind }
+    function f:RegisterEvent(event) self.events[event] = true end
+    function f:SetScript(what, fn) self.scripts[what] = fn end
+    function f:Show() self.shown = true end
+    function f:Hide() self.shown = false end
+    function f:IsShown() return self.shown end
+    function f:SetText(text) self.label = text end
+    function f:CreateFontString() return CreateFrame("FontString") end
+    function f:CreateTexture() return CreateFrame("Texture") end
+    frames[#frames + 1] = f
+    return setmetatable(f, frameMeta)
 end
-function fire(event, ...) handler(nil, event, ...) end
+function fire(event, ...)
+    for _, f in ipairs(frames) do
+        if f.events[event] and f.scripts.OnEvent then f.scripts.OnEvent(f, event, ...) end
+    end
+end
 function slash(text) SlashCmdList["MAGPIE"](text) end
 function output() local text = table.concat(printed, "\n"); printed = {}; return text end
+
+-- A fake auction house. `browse` is the full result list, served 2 per page.
+ah = { browse = {}, served = 0, calls = {}, items = {}, commodities = {} }
+local function note(name, ...) ah.calls[#ah.calls + 1] = { name = name, args = { ... } } end
+C_AuctionHouse = {
+    SendBrowseQuery = function(q) note("SendBrowseQuery", q); ah.served = 0 end,
+    RequestMoreBrowseResults = function() note("RequestMoreBrowseResults") end,
+    HasFullBrowseResults = function() return ah.served >= #ah.browse end,
+    GetBrowseResults = function()
+        local out = {}
+        for i = 1, ah.served do out[i] = ah.browse[i] end
+        return out
+    end,
+    SendSearchQuery = function(key, sorts, separate) note("SendSearchQuery", key, sorts) end,
+    GetNumItemSearchResults = function(key) return #(ah.items[key.itemID] or {}) end,
+    GetItemSearchResultInfo = function(key, i) return ah.items[key.itemID][i] end,
+    GetNumCommoditySearchResults = function(id) return #(ah.commodities[id] or {}) end,
+    GetCommoditySearchResultInfo = function(id, i) return ah.commodities[id][i] end,
+    PlaceBid = function(id, amount) note("PlaceBid", id, amount) end,
+    StartCommoditiesPurchase = function(id, n) note("StartCommoditiesPurchase", id, n) end,
+    ConfirmCommoditiesPurchase = function(id, n) note("ConfirmCommoditiesPurchase", id, n) end,
+    CancelCommoditiesPurchase = function() note("CancelCommoditiesPurchase") end,
+}
+function page(event)
+    ah.served = math.min(#ah.browse, ah.served + 2)
+    fire(event or "AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
+end
+function calls(name)
+    local out = {}
+    for _, c in ipairs(ah.calls) do if c.name == name then out[#out + 1] = c end end
+    return out
+end
 ns = {}
 """
 
 # id,marketValue,days,min,low,quantity,hours
 ITEMS = ";".join([
     "2589,100000,14,40000,45000,50,300",   # 60% off, 14 days: a deal
-    "774,100000,1,10000,12000,5,17",       # cheap but only 17 hours of history
+    "774,100000,1,10000,12000,5,11",       # cheap but only 11 hours of history
     "1210,100000,14,90000,95000,8,300",    # not cheap enough
     "2447,2000,14,500,600,900,300",        # cheap, but profit under 1g
     "4306,10000000,14,1000000,1100000,2,300",  # over the 50g spend cap
     "818,200000,7,60000,70000,3,150",      # deal with half confidence
     "5000,50000,14,0,0,0,300",             # not listed right now
-    "6000,100000,2,30000,35000,4,18",      # exactly 18 hours: allowed
+    "6000,100000,2,30000,35000,4,12",      # exactly 12 hours: allowed
 ])
 
 
@@ -55,6 +113,143 @@ def load_addon(lua, toc_files):
 def toc_files():
     lines = (ADDON / "Magpie.toc").read_text().splitlines()
     return [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+
+
+def test_scan_and_buy(files):
+    """Scanner, deals window and click-to-buy against the fake auction house."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    g = lua.globals()
+    lua.execute(f"""MagpieAppData = {{ version = 2, generated = clock, region = "eu", houses = {{
+        [114] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}" }} }} }}""")
+    ns = load_addon(lua, files)
+    g.fire("ADDON_LOADED", "Magpie")
+    g.output()
+    count = lambda name: len(list(g.calls(name).values()))
+
+    g.slash("scan")
+    assert "open the auction house first" in g.output()
+    assert count("SendBrowseQuery") == 0
+
+    g.fire("AUCTION_HOUSE_SHOW")
+    assert ns.UI.IsShown(), "the window opens with the auction house"
+    assert "Press Scan" in ns.UI.StatusLine()
+    assert count("SendBrowseQuery") == 0, "opening the auction house never scans by itself"
+
+    lua.execute("""ah.browse = {
+        { itemKey = { itemID = 2589, itemLevel = 1, itemSuffix = 0 }, minPrice = 40000, totalQuantity = 3 },
+        { itemKey = { itemID = 818, itemLevel = 1, itemSuffix = 0 }, minPrice = 60000, totalQuantity = 1 },
+        { itemKey = { itemID = 1210, itemLevel = 1, itemSuffix = 0 }, minPrice = 90000, totalQuantity = 9 },
+        { itemKey = { itemID = 7000, itemLevel = 1, itemSuffix = 0 }, minPrice = 100, totalQuantity = 18 },
+        { itemKey = { itemID = 2589, itemLevel = 5, itemSuffix = 0 }, minPrice = 39000, totalQuantity = 1 },
+    }""")
+    g.slash("scan")
+    assert "scanning" in g.output() and ns.Scanner.IsScanning()
+    g.slash("scan")
+    assert "already running" in g.output()
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert "Scanning, page 1" in ns.UI.StatusLine()
+    g.page()
+    g.page()
+    assert not ns.Scanner.IsScanning()
+    assert count("SendBrowseQuery") == 1 and count("RequestMoreBrowseResults") == 2
+    assert "scan finished: 5 items" in g.output()
+    deals = ns.Scanner.Deals()
+    assert [(d.itemID, d.kind) for d in deals.values()] == [
+        (818, "market"), (2589, "market"), (2589, "market"), (7000, "vendor")]
+    assert deals[2].unitPrice == 39000 and deals[2].variants == 2 and deals[1].variants == 1
+    assert "several versions" in ns.UI.RowText(deals[2])
+    assert "sell to a vendor" in ns.UI.RowText(deals[4])
+    assert "4 deals from 5 items" in ns.UI.StatusLine()
+    assert ns.UI.ButtonLabel(deals[1]) == "Check"
+    assert count("SendSearchQuery") == 0 and count("PlaceBid") == 0, "a scan looks nothing up and buys nothing"
+
+    # Buying before checking is refused.
+    first, cloth, vendor = deals[1], deals[2], deals[4]
+    assert ns.Buy.Purchase(cloth)[0] is False
+
+    # A deal whose cheap listing has gone is dropped at the check.
+    lua.execute("ah.items[818] = { { auctionID = 11, buyoutAmount = 250000, quantity = 1 } }")
+    assert ns.UI.Click(first) is True and first.stage == "checking"
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", first.itemKey)
+    assert first.stage == "failed" and "not cheap enough" in first.note
+    assert ns.Buy.Active() is None
+
+    # A real deal: the cheapest buyout that is not the player's own.
+    lua.execute("""ah.items[2589] = {
+        { auctionID = 21, buyoutAmount = 30000, quantity = 1, containsOwnerItem = true },
+        { auctionID = 22, buyoutAmount = 41000, quantity = 1 },
+        { auctionID = 23, buyoutAmount = 45000, quantity = 1 },
+        { auctionID = 24, quantity = 1 },
+    }""")
+    ns.UI.Click(cloth)
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", deals[3].itemKey)  # another item level: ignored
+    assert cloth.stage == "checking"
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", cloth.itemKey)
+    assert cloth.stage == "ready" and cloth.auctionID == 22 and cloth.cost == 41000
+    assert ns.UI.ButtonLabel(cloth) == "Buy 4g 10s 00c"
+    assert count("PlaceBid") == 0, "checking never buys"
+    g.money = 100
+    assert ns.UI.Click(cloth)[1] == "not enough gold" and count("PlaceBid") == 0
+    g.money = 100000000
+    g.output()
+    assert ns.UI.Click(cloth) is True and cloth.stage == "sent"
+    bid = list(g.calls("PlaceBid").values())
+    assert len(bid) == 1 and bid[0].args[1] == 22 and bid[0].args[2] == 41000
+    assert ns.UI.ButtonLabel(cloth) is None, "no second click while a purchase is in flight"
+    g.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 22)
+    assert "bought" in g.output() and len(list(ns.Scanner.Deals().values())) == 3
+
+    # Stackable goods: check, quote, confirm. A higher quote is refused.
+    lua.execute("""ah.commodities[7000] = {
+        { unitPrice = 100, quantity = 5 }, { unitPrice = 200, quantity = 10 },
+        { unitPrice = 950, quantity = 3 },
+    }""")
+    ns.UI.Click(vendor)
+    g.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 7000)
+    assert vendor.stage == "ready" and vendor.commodity and vendor.quantity == 15
+    assert vendor.cost == 2500 and vendor.profit == 900 * 15 - 2500
+    ns.UI.Click(vendor)
+    assert vendor.stage == "quoting" and count("StartCommoditiesPurchase") == 1
+    g.fire("COMMODITY_PRICE_UPDATED", 180, 2700)
+    assert vendor.stage == "failed" and "price went up" in vendor.note
+    assert count("CancelCommoditiesPurchase") == 1 and count("ConfirmCommoditiesPurchase") == 0
+    ns.UI.Click(vendor)
+    g.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 7000)
+    ns.UI.Click(vendor)
+    g.fire("COMMODITY_PRICE_UPDATED", 166, 2500)
+    assert vendor.stage == "confirm" and ns.UI.ButtonLabel(vendor) == "Confirm 25s 00c"
+    assert count("ConfirmCommoditiesPurchase") == 0, "the quote is never accepted without a click"
+    ns.UI.Click(vendor)
+    confirm = list(g.calls("ConfirmCommoditiesPurchase").values())
+    assert len(confirm) == 1 and confirm[0].args[1] == 7000 and confirm[0].args[2] == 15
+    g.fire("COMMODITY_PURCHASE_SUCCEEDED")
+    assert len(list(ns.Scanner.Deals().values())) == 2
+
+    # The same steps by typed command, with the window closed.
+    ns.UI.Hide()
+    g.output()
+    g.slash("found")
+    assert "2 deals from the last scan" in g.output()
+    g.slash("buy 2")
+    assert "check it first" in g.output()
+    lua.execute("ah.items[2589] = { { auctionID = 31, buyoutAmount = 40000, quantity = 1 } }")
+    g.slash("check 2")
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", ns.Scanner.Deals()[2].itemKey)
+    assert "Buy 4g 00s 00c?" in g.output()
+    g.slash("buy 2")
+    assert "purchase sent" in g.output() and count("PlaceBid") == 2
+    g.slash("buy 9")
+    assert "no deal with that number" in g.output()
+
+    # Closing the auction house stops a scan and hides the window.
+    ns.UI.Show()
+    g.slash("scan")
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    g.fire("AUCTION_HOUSE_CLOSED")
+    assert not ns.Scanner.IsScanning() and not ns.UI.IsShown()
+    assert "scan stopped: auction house closed" in g.output()
+    assert ns.Buy.Active() is None
 
 
 def main():
@@ -105,7 +300,7 @@ def main():
 
     # Ranking: full-confidence deal ahead of the 7-day one.
     young = ns.Deals.Evaluate(6000, 30000, 1)
-    assert young.hours == 18 and young.days == 2
+    assert young.hours == 12 and young.days == 2
 
     leads = ns.Deals.FromPriceFile()
     assert [d.itemID for d in leads.values()] == [818, 2589, 6000]
@@ -115,7 +310,7 @@ def main():
     g.slash("deals")
     text = g.output()
     assert "3 leads from the price file" in text and "[Linen Cloth]" in text
-    assert "18 hours of data" in text and "14 days of data" in text
+    assert "12 hours of data" in text and "14 days of data" in text
     assert "[item 818]" in text and "60% off" in text and "5g 50s 00c" in text, text
 
     g.slash("price 2589")
@@ -137,8 +332,8 @@ def main():
     assert "price data is 24.5 h old" in g.output()
     g.slash("status")
     text = g.output()
-    assert "flagging at 60% of market value" in text and "18+ hours of data" in text
-    g.slash("")
+    assert "flagging at 60% of market value" in text and "12+ hours of data" in text
+    g.slash("help")
     assert "/magpie deals" in g.output()
 
     # An unsupported price file version is refused, not misread.
@@ -163,6 +358,7 @@ def main():
     assert ns.Data.Get(2589).min == 40000 and ns.Data.Get(818).quantity == 0
     assert ns.Data.Get(2589).hours == 300
 
+    test_scan_and_buy(files)
     print("magpie addon: all checks passed")
 
 

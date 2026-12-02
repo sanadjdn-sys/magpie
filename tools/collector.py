@@ -11,7 +11,7 @@ Environment:
   BNET_CLIENT_ID, BNET_CLIENT_SECRET  developer client from develop.battle.net
   BNET_REGION                         eu (default)
   MAGPIE_RULESET_ID                   ruleset id used in the URL (default 2, Normal)
-  MAGPIE_HOUSES                       comma-separated house ids (default 113,114)
+  MAGPIE_HOUSES                       comma-separated house ids (default 114, EU Normal Horde)
 
 Usage:
   python3 tools/collector.py --data DIR [--dry-run]
@@ -39,7 +39,7 @@ from collections import Counter
 
 REGION = os.environ.get("BNET_REGION", "eu").lower()
 RULESET_ID = int(os.environ.get("MAGPIE_RULESET_ID", "2"))
-HOUSES = [int(h) for h in os.environ.get("MAGPIE_HOUSES", "113,114").split(",") if h.strip()]
+HOUSES = [int(h) for h in os.environ.get("MAGPIE_HOUSES", "114").split(",") if h.strip()]
 HOST = f"https://{REGION}.api.blizzard.com"
 NAMESPACE = f"dynamic-forever-{REGION}"
 TIMEOUT = 180

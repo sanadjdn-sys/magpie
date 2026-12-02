@@ -8,9 +8,9 @@ Magpie has three parts, built in phases:
 
 | Part | Where it runs | Status |
 | --- | --- | --- |
-| `addon/` | In game | Probe, plus Magpie's pricing and deal rules with chat commands |
+| `addon/` | In game | Probe, plus Magpie: scanner, deals window and click-to-buy |
 | `tools/` and `.github/workflows/` | GitHub Actions, hourly | API probe and price collector |
-| Updater | Your PC | Not started |
+| Updater | Your PC | `Update prices.bat` in the addon folder |
 
 ## Rules this project keeps
 
@@ -65,17 +65,39 @@ repository does not grow.
 
 ## The addon
 
-`addon/Magpie` reads the collector's `AppData.lua` and applies the deal rules.
-For now it has chat commands only, with no scanning or buying yet:
+`addon/Magpie` reads the collector's `AppData.lua`, scans the auction house
+and lists what is priced far below its market value.
 
-- `/magpie deals` lists items whose lowest price in the latest cloud snapshot
-  is far below their market value. These are leads, up to an hour old.
+Install: copy `addon/Magpie` into `Interface/AddOns`, then run
+`Update prices.bat` inside it (`update-prices.command` on macOS) to fetch the
+newest `AppData.lua` from the `data` branch. Run it again whenever you want
+fresh prices, then `/reload` if the game is open. While the repository is
+private the script needs the GitHub CLI signed in (`gh auth login`).
+
+In game, open the auction house. The Magpie window opens with it.
+
+1. Press **Scan**. One full scan takes under a minute and only reads.
+2. Each deal has a **Check** button. It looks up that item's live listings
+   and prices the deal again from the real cheapest buyout.
+3. The button then reads **Buy** with the exact cost. One click buys that one
+   auction. Stackable goods ask the game for a quote first and need a
+   **Confirm** click.
+
+Nothing is bought, looked up or scanned without a click or a typed command,
+and each click does one step for one item. A scan never repeats by itself.
+
+Commands:
+
+- `/magpie` opens or closes the window. `/magpie scan` starts a scan.
+- `/magpie found`, `/magpie check <n>`, `/magpie buy <n>` do the same steps
+  from chat.
+- `/magpie deals` lists leads from the cloud price file alone, up to an hour old.
 - `/magpie price <item id or link>` shows an item's market value.
-- `/magpie house <id>` picks which auction house's prices to use.
 - `/magpie status` shows what is loaded and the current settings.
 
-To use it, copy `addon/Magpie` into `Interface/AddOns`, then replace its
-`AppData.lua` with the one from the `data` branch.
+Known limits: an item id that comes in several versions (random stats) shares
+one average, and is marked in the list. Cheap stackable goods are only flagged
+when a single unit clears the minimum profit.
 
 ### Tests
 
