@@ -13,7 +13,7 @@ local refreshers = {}
 Settings.sections = {}
 
 local function label(parent, text, x, y, font)
-    local made = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
+    local made = ns.Skin.Text(parent, 12, font)
     made:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
     made:SetText(text)
     return made
@@ -37,34 +37,19 @@ end
 local function build()
     local rows = #ns.Options + #ns.Toggles + 2
     for _, section in ipairs(Settings.sections) do rows = rows + 1 + section.count() end
-    local styled
-    panel, styled = ns.UI.MakeFrame("Frame", UIParent, "BasicFrameTemplateWithInset")
-    panel:SetSize(WIDTH, 70 + rows * LINE)
+    panel = ns.Skin.Window(WIDTH, 70 + rows * LINE, "Magpie settings")
     panel:SetPoint("CENTER", UIParent, "CENTER", -200, 40)
     panel:SetFrameStrata("DIALOG")
-    panel:SetMovable(true)
-    panel:EnableMouse(true)
-    panel:RegisterForDrag("LeftButton")
-    panel:SetScript("OnDragStart", panel.StartMoving)
-    panel:SetScript("OnDragStop", panel.StopMovingOrSizing)
-    if not styled then
-        local shade = panel:CreateTexture(nil, "BACKGROUND")
-        shade:SetAllPoints()
-        shade:SetColorTexture(0, 0, 0, 0.9)
-    end
-    local title = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    title:SetPoint("TOP", panel, "TOP", 0, -6)
-    title:SetText("Magpie settings")
 
-    local y = -34
+    local y = -36
     for _, item in ipairs(ns.Options) do
         label(panel, item.label, 16, y - 4)
-        local value = label(panel, "", 190, y - 4, "GameFontNormalSmall")
-        local less = ns.UI.MakeButton(panel, 26)
+        local value = label(panel, "", 190, y - 4, "accent")
+        local less = ns.Skin.Button(panel, 26)
         less:SetPoint("TOPLEFT", panel, "TOPLEFT", WIDTH - 76, y)
         less:SetText("-")
         less:SetScript("OnClick", function() Settings.Step(item.name, -1) end)
-        local more = ns.UI.MakeButton(panel, 26)
+        local more = ns.Skin.Button(panel, 26)
         more:SetPoint("TOPLEFT", panel, "TOPLEFT", WIDTH - 44, y)
         more:SetText("+")
         more:SetScript("OnClick", function() Settings.Step(item.name, 1) end)
@@ -76,7 +61,7 @@ local function build()
 
     local function toggleRow(text, isOn, flip)
         label(panel, text, 16, y - 4)
-        local button = ns.UI.MakeButton(panel, 58)
+        local button = ns.Skin.Button(panel, 58)
         button:SetPoint("TOPLEFT", panel, "TOPLEFT", WIDTH - 76, y)
         button:SetScript("OnClick", function()
             flip()
@@ -94,13 +79,13 @@ local function build()
     end
 
     for _, section in ipairs(Settings.sections) do
-        label(panel, section.title, 16, y - 6, "GameFontNormal")
+        label(panel, section.title, 16, y - 6, "accent")
         y = y - LINE
         section.rows(toggleRow)
     end
 
     y = y - 6
-    local skip = ns.UI.MakeButton(panel, 170)
+    local skip = ns.Skin.Button(panel, 170)
     skip:SetPoint("TOPLEFT", panel, "TOPLEFT", 16, y)
     skip:SetScript("OnClick", function()
         ns.Scanner.ClearSkipped()
@@ -109,7 +94,7 @@ local function build()
     refreshers[#refreshers + 1] = function()
         skip:SetText(("Clear skip list (%d)"):format(ns.Scanner.SkippedCount()))
     end
-    local reset = ns.UI.MakeButton(panel, 170)
+    local reset = ns.Skin.Button(panel, 170)
     reset:SetPoint("TOPLEFT", panel, "TOPLEFT", WIDTH - 186, y)
     reset:SetText("Reset to defaults")
     reset:SetScript("OnClick", function()
@@ -117,7 +102,7 @@ local function build()
         Settings.Refresh()
     end)
     y = y - LINE
-    label(panel, "Changes apply to the next scan.", 16, y - 4, "GameFontDisableSmall")
+    label(panel, "Changes apply to the next scan.", 16, y - 4, "muted")
 end
 
 function Settings.Refresh()
