@@ -8,7 +8,7 @@ Magpie has three parts, built in phases:
 
 | Part | Where it runs | Status |
 | --- | --- | --- |
-| `addon/` | In game | Phase 0 probe only |
+| `addon/` | In game | Probe, plus Magpie's pricing and deal rules with chat commands |
 | `tools/` and `.github/workflows/` | GitHub Actions, hourly | API probe and price collector |
 | Updater | Your PC | Not started |
 
@@ -63,6 +63,20 @@ daily values. The result is published on the `data` branch:
 The `data` branch is a single commit that each run replaces, so the
 repository does not grow.
 
+## The addon
+
+`addon/Magpie` reads the collector's `AppData.lua` and applies the deal rules.
+For now it has chat commands only, with no scanning or buying yet:
+
+- `/magpie deals` lists items whose lowest price in the latest cloud snapshot
+  is far below their market value. These are leads, up to an hour old.
+- `/magpie price <item id or link>` shows an item's market value.
+- `/magpie house <id>` picks which auction house's prices to use.
+- `/magpie status` shows what is loaded and the current settings.
+
+To use it, copy `addon/Magpie` into `Interface/AddOns`, then replace its
+`AppData.lua` with the one from the `data` branch.
+
 ### Tests
 
 ```
@@ -70,4 +84,5 @@ pip install lupa
 python3 tests/test_probe.py
 python3 tests/test_api_probe.py
 python3 tests/test_collector.py
+python3 tests/test_addon.py
 ```
