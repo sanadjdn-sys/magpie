@@ -1,0 +1,267 @@
+-- Checks a deal against the live listings and buys it when the player clicks.
+--
+-- Nothing in this file spends gold by itself. Every function that looks up
+-- or buys is called straight from a button click, one click per step:
+--   Check    looks up the live listings for one item (reads only)
+--   Buy      buys one item auction, or asks the game for a commodity quote
+--   Confirm  accepts that commodity quote
+-- There is no queue and no loop: one deal is handled at a time.
+
+local _, ns = ...
+
+local Buy = {}
+ns.Buy = Buy
+
+local active -- the deal being checked or bought, if any
+
+local function api(name, ...)
+    local fn = C_AuctionHouse and C_AuctionHouse[name]
+    if type(fn) ~= "function" then return false, "missing" end
+    return pcall(fn, ...)
+end
+
+local function refresh()
+    if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end
+    if active and ns.AnnounceStage then ns.AnnounceStage(active) end
+end
+
+local function fail(deal, message)
+    deal.stage = "failed"
+    deal.note = message
+    refresh()
+    if active == deal then active = nil end
+end
+
+local function sameKey(a, b, idOnly)
+    if idOnly then return type(a) == "table" and type(b) == "table" and a.itemID == b.itemID end
+    return type(a) == "table" and type(b) == "table" and a.itemID == b.itemID
+        and (a.itemLevel or 0) == (b.itemLevel or 0)
+        and (a.itemSuffix or 0) == (b.itemSuffix or 0)
+end
+
+local function canAfford(cost)
+    return not GetMoney or GetMoney() >= cost
+end
+
+-- Step 1, from a click: look up the live listings for this deal.
+function Buy.Check(deal)
+    if not ns.Scanner.IsOpen() then return false, "open the auction house first" end
+    -- Same call the Phase 0 probe verified on the live client.
+    local ok, err = api("SendSearchQuery", deal.itemKey, {}, false)
+    if not ok then return false, "the game refused the lookup (" .. tostring(err) .. ")" end
+    -- Moving to another item drops whatever was half done on the last one.
+    if active and active ~= deal then
+        if active.stage == "quoting" or active.stage == "confirm" then
+            api("CancelCommoditiesPurchase")
+        end
+        if active.stage ~= "sent" then active.stage = "found" end
+    end
+    active = deal
+    deal.stage, deal.note = "checking", nil
+    refresh()
+    return true
+end
+
+-- An item's listings arrived: find the cheapest buyout and judge it again
+-- with the real price.
+local function onItemResults(itemKey)
+    local deal = active
+    if not deal or deal.stage ~= "checking"
+        or not sameKey(deal.itemKey, itemKey, deal.kind == "shop") then return end
+    local okN, count = api("GetNumItemSearchResults", deal.itemKey)
+    local best
+    for index = 1, (okN and count or 0) do
+        local ok, row = api("GetItemSearchResultInfo", deal.itemKey, index)
+        if ok and type(row) == "table" and row.auctionID and not row.containsOwnerItem
+            and row.buyoutAmount and row.buyoutAmount > 0 then
+            local quantity = row.quantity or 1
+            local unit = row.buyoutAmount / quantity
+            if not best or unit < best.unit then
+                best = { unit = unit, quantity = quantity, auctionID = row.auctionID,
+                    total = row.buyoutAmount }
+            end
+        end
+    end
+    if not best then return fail(deal, "no buyout listed any more") end
+    -- Shopping: the cheapest listing is taken as long as it is within the
+    -- player's own price, whatever the usual price is.
+    if deal.kind == "shop" then
+        if deal.target and best.unit > deal.target then
+            return fail(deal, "cheapest is " .. ns.FormatMoney(best.unit) .. ", over your price")
+        end
+        deal.unitPrice, deal.quantity, deal.cost = best.unit, best.quantity, best.total
+        deal.profit = deal.reference > 0 and (ns.Deals.NetSale(deal.reference) - best.unit) * best.quantity or 0
+        deal.discount = deal.reference > 0 and math.max(0, 1 - best.unit / deal.reference) or 0
+        deal.auctionID, deal.commodity = best.auctionID, false
+        deal.stage = "ready"
+        return refresh()
+    end
+    local fresh, reason = ns.Deals.Evaluate(deal.itemID, best.unit, best.quantity,
+        deal.kind == "vendor" and deal.reference or nil, nil, deal.itemKey.itemSuffix)
+    if not fresh then return fail(deal, "gone (" .. tostring(reason) .. ")") end
+    deal.unitPrice, deal.quantity, deal.cost = best.unit, best.quantity, best.total
+    deal.profit, deal.discount = fresh.profit, fresh.discount
+    deal.auctionID, deal.commodity = best.auctionID, false
+    deal.stage = "ready"
+    refresh()
+end
+
+-- A commodity's listings arrived: take the cheapest units that are still
+-- priced as a deal, up to the spend cap.
+local function onCommodityResults(itemID)
+    local deal = active
+    if not deal or deal.stage ~= "checking" or deal.itemID ~= itemID then return end
+    local settings = ns.settings
+    local limit
+    local shopping = deal.kind == "shop"
+    local budget = shopping and math.huge or settings.maxSpendPerItem
+    if shopping then
+        limit = deal.target or math.huge
+    elseif deal.kind == "vendor" then
+        limit = deal.reference - 1
+    elseif deal.kind == "watch" then
+        limit = deal.target
+    else
+        limit = deal.reference * settings.maxPriceRatio
+    end
+    local okN, count = api("GetNumCommoditySearchResults", itemID)
+    local quantity, total = 0, 0
+    for index = 1, (okN and count or 0) do
+        local ok, row = api("GetCommoditySearchResultInfo", itemID, index)
+        if not ok or type(row) ~= "table" or not row.unitPrice or row.unitPrice > limit then break end
+        if not row.containsOwnerItem then
+            local room = math.floor((budget - total) / row.unitPrice)
+            local take = math.min(row.quantity or 0, room)
+            if shopping then take = math.min(take, deal.want - quantity) end
+            if take <= 0 then break end
+            quantity = quantity + take
+            total = total + take * row.unitPrice
+        end
+    end
+    if quantity == 0 then
+        return fail(deal, shopping and "none at your price" or "gone (not cheap enough now)")
+    end
+    local profit
+    if shopping then
+        profit = deal.reference > 0 and ns.Deals.NetSale(deal.reference, settings) * quantity - total or 0
+    elseif deal.kind == "vendor" then
+        profit = deal.reference * quantity - total
+    else
+        profit = ns.Deals.NetSale(deal.reference, settings) * quantity - total
+        if deal.kind ~= "watch" and profit < settings.minProfit then
+            return fail(deal, "gone (profit too small)")
+        end
+    end
+    deal.unitPrice, deal.quantity, deal.cost = total / quantity, quantity, total
+    deal.profit = profit
+    deal.discount = deal.reference > 0 and math.max(0, 1 - deal.unitPrice / deal.reference) or 0
+    deal.auctionID, deal.commodity = nil, true
+    deal.stage = "ready"
+    refresh()
+end
+
+-- Step 2, from a click: buy the item auction, or ask for a commodity quote.
+function Buy.Purchase(deal)
+    if deal ~= active or deal.stage ~= "ready" then return false, "check the item first" end
+    if not ns.Scanner.IsOpen() then return false, "open the auction house first" end
+    if not canAfford(deal.cost) then return false, "not enough gold" end
+    if deal.commodity then
+        local ok, err = api("StartCommoditiesPurchase", deal.itemID, deal.quantity)
+        if not ok then return false, "the game refused (" .. tostring(err) .. ")" end
+        deal.stage = "quoting"
+    else
+        local ok, err = api("PlaceBid", deal.auctionID, deal.cost)
+        if not ok then return false, "the game refused (" .. tostring(err) .. ")" end
+        deal.stage = "sent"
+    end
+    refresh()
+    return true
+end
+
+-- The game quoted a total for the commodity purchase. A higher total than
+-- the one shown means cheaper units sold in the meantime, so it is dropped.
+local function onQuote(_, totalPrice)
+    local deal = active
+    if not deal or deal.stage ~= "quoting" then return end
+    if type(totalPrice) ~= "number" or totalPrice > deal.cost then
+        api("CancelCommoditiesPurchase")
+        return fail(deal, "price went up, not bought")
+    end
+    deal.cost = totalPrice
+    deal.stage = "confirm"
+    refresh()
+end
+
+-- Step 3, from a click, commodities only: accept the quote.
+function Buy.Confirm(deal)
+    if deal ~= active or deal.stage ~= "confirm" then return false, "nothing to confirm" end
+    if not canAfford(deal.cost) then return false, "not enough gold" end
+    local ok, err = api("ConfirmCommoditiesPurchase", deal.itemID, deal.quantity)
+    if not ok then return false, "the game refused (" .. tostring(err) .. ")" end
+    deal.stage = "sent"
+    refresh()
+    return true
+end
+
+local function bought(deal)
+    ns.Print(("bought %s for %s."):format(ns.ItemLabel(deal.itemID), ns.FormatMoney(deal.cost)))
+    active = nil
+    if deal.kind == "shop" then
+        -- Shopping is for use, not resale, so it stays out of the profit log.
+        ns.Shop.Bought(deal)
+    else
+        ns.Ledger.Bought(deal)
+        ns.Scanner.Remove(deal)
+    end
+end
+
+-- Called when the auction house closes or a new scan replaces the list.
+function Buy.Reset()
+    if active and (active.stage == "quoting" or active.stage == "confirm") then
+        api("CancelCommoditiesPurchase")
+    end
+    active = nil
+end
+
+function Buy.Active() return active end
+
+local frame = CreateFrame("Frame")
+for _, event in ipairs({
+    "ITEM_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_UPDATED",
+    "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE",
+    "COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED",
+    "AUCTION_HOUSE_PURCHASE_COMPLETED", "AUCTION_HOUSE_SHOW_ERROR",
+    "AUCTION_HOUSE_CLOSED",
+}) do
+    pcall(frame.RegisterEvent, frame, event)
+end
+frame:SetScript("OnEvent", function(_, event, ...)
+    local deal = active
+    if event == "ITEM_SEARCH_RESULTS_UPDATED" then
+        onItemResults(...)
+    elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
+        onCommodityResults(...)
+    elseif event == "COMMODITY_PRICE_UPDATED" then
+        onQuote(...)
+    elseif event == "AUCTION_HOUSE_CLOSED" then
+        Buy.Reset()
+    elseif not deal then
+        return
+    elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
+        if deal.stage == "quoting" then fail(deal, "no longer available") end
+    elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
+        if deal.stage == "sent" and deal.commodity then bought(deal) end
+    elseif event == "COMMODITY_PURCHASE_FAILED" then
+        if deal.commodity then fail(deal, "purchase failed") end
+    elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
+        local auctionID = ...
+        if deal.stage == "sent" and not deal.commodity
+            and (auctionID == nil or auctionID == deal.auctionID) then
+            bought(deal)
+        end
+    elseif event == "AUCTION_HOUSE_SHOW_ERROR" then
+        if deal.stage == "sent" or deal.stage == "quoting" or deal.stage == "confirm" then
+            fail(deal, "the game reported an error")
+        end
+    end
+end)

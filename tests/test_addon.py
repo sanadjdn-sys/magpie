@@ -122,15 +122,16 @@ def load_addon(lua, toc_files):
     loader = lua.eval("function(src, name) return loadstring(src, name) end")
     ns = lua.globals().ns
     for name in toc_files:
-        chunk = loader((ADDON / name).read_text(), name)
+        chunk = loader((ADDON / name).read_text(), name.rsplit("/", 1)[-1])
         assert chunk is not None, f"{name} failed to compile"
         chunk("Magpie", ns)
     return ns
 
 
 def toc_files():
-    lines = (ADDON / "Magpie.toc").read_text().splitlines()
-    return [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+    # The live addon's file list. The game reads it with backslashes.
+    lines = (ADDON / "Code" / "Magpie.toc").read_text().splitlines()
+    return [line.strip().replace("\\", "/") for line in lines if line.strip() and not line.startswith("#")]
 
 
 def test_scan_and_buy(files):
@@ -818,7 +819,9 @@ def test_shop_and_auctions(files):
 
 def main():
     files = toc_files()
-    assert files[0] == "AppData.lua" and all((ADDON / f).exists() for f in files)
+    assert files[0] == "Data/AppData.lua" and all((ADDON / f).exists() for f in files)
+    assert all(f.split("/")[0] in ("Code", "Data") for f in files), "nothing loads from the top folder"
+    assert (ADDON / "Media" / "icon.tga").exists() and (ADDON / "Media" / "icon.ico").exists()
 
     # With the placeholder price file the addon loads and says so.
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)

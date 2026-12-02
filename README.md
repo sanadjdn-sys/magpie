@@ -80,6 +80,15 @@ up whatever arrived. `Remove auto-update.bat` undoes it, and on macOS
 `update-prices.command` does one update when run. An addon cannot download
 anything itself, which is why this runs outside the game.
 
+An installed Magpie folder holds only the update scripts and `Magpie.toc`
+at the top (the game needs that file there). The addon's code is in `Code`,
+the price file and recipe list in `Data`, and the icons in `Media`.
+`python3 tools/package.py Magpie.zip` builds that folder for a first install.
+In the repository, `addon/Magpie` also still carries the old flat files
+frozen at 0.6.1, so that an updater older than 0.7.0 keeps a working addon
+on its first run and tidies the folder on its second. They can be deleted
+once every install has updated.
+
 The `release` branch is what players receive. It is moved forward to `main`
 by hand when a build is ready: `git push origin main:release`.
 

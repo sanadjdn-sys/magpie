@@ -1,0 +1,251 @@
+-- Scans the auction house and turns the results into a list of deals.
+--
+-- A scan is one unfiltered browse query, paged to the end. It only reads.
+-- It starts when the player presses Scan or types /magpie scan, never on a
+-- timer, and it uses the game's own paging calls at the pace the game allows.
+
+local _, ns = ...
+
+local Scanner = {}
+ns.Scanner = Scanner
+
+local MAX_PAGES = 400 -- safety stop; a full scan was 63 pages when measured
+
+local state = {
+    open = false,     -- is the auction house window open
+    run = nil,        -- { started, pages } while a scan is in progress
+    deals = {},       -- result of the last finished scan
+    scannedAt = nil,  -- time() of the last finished scan
+    seen = 0,         -- item rows in the last finished scan
+}
+
+local listeners = {}
+local announce -- defined further down
+
+-- Other files ask to be told when something changes (progress, new deals).
+function Scanner.OnChange(fn)
+    listeners[#listeners + 1] = fn
+end
+
+local function changed(what)
+    for _, fn in ipairs(listeners) do fn(what) end
+end
+
+local function api(name, ...)
+    local fn = C_AuctionHouse and C_AuctionHouse[name]
+    if type(fn) ~= "function" then return false, "missing" end
+    return pcall(fn, ...)
+end
+
+local function now()
+    return GetTime and GetTime() or 0
+end
+
+local function vendorPrice(itemID)
+    if not (C_Item and C_Item.GetItemInfo) then return nil end
+    local ok, _, _, _, _, _, _, _, _, _, _, sellPrice = pcall(C_Item.GetItemInfo, itemID)
+    if ok and type(sellPrice) == "number" and sellPrice > 0 then return sellPrice end
+    return nil
+end
+
+-- Stackable goods sell in any amount, so one unit's profit says little.
+-- This judges the item as if everything listed sold at the lowest price, up
+-- to the spend cap. It is deliberately hopeful: the Check step reads the
+-- real listings and keeps only the units that are actually cheap.
+local function isStackable(itemID)
+    local fn = C_AuctionHouse and C_AuctionHouse.GetItemCommodityStatus
+    if type(fn) ~= "function" then return false end
+    local ok, status = pcall(fn, itemID)
+    local kinds = Enum and Enum.ItemCommodityStatus
+    return ok and status ~= nil and status ~= (kinds and kinds.Item or 1)
+end
+
+local function bulkDeal(row, vendor, settings)
+    settings = settings or ns.settings
+    local total = row.totalQuantity or 1
+    if total <= 1 or not isStackable(row.itemKey.itemID) then return nil end
+    local quantity = math.min(total, math.floor(settings.maxSpendPerItem / row.minPrice))
+    if quantity <= 1 then return nil end
+    local deal = ns.Deals.Evaluate(row.itemKey.itemID, row.minPrice, quantity, vendor, settings)
+    if deal then deal.bulk = true end
+    return deal
+end
+
+-- Turns browse rows into ranked deals. Each row is one kind of item with its
+-- lowest price and the number listed.
+function Scanner.Evaluate(results, settings)
+    local variants = {}
+    for _, row in ipairs(results) do
+        local id = row.itemKey and row.itemKey.itemID
+        if id then variants[id] = (variants[id] or 0) + 1 end
+    end
+    local deals = {}
+    for _, row in ipairs(results) do
+        local key = row.itemKey
+        if key and key.itemID and row.minPrice and row.minPrice > 0
+            and (not Scanner.IsSkipped(key.itemID) or ns.Watch.Target(key.itemID)) then
+            local vendor = vendorPrice(key.itemID)
+            local deal = ns.Deals.Evaluate(key.itemID, row.minPrice, 1, vendor, settings,
+                key.itemSuffix)
+            if not deal then deal = bulkDeal(row, vendor, settings) end
+            if deal then
+                deal.itemKey = key
+                deal.listed = row.totalQuantity
+                -- Several versions of one item id share an average unless
+                -- the price file knew this exact version.
+                deal.variants = deal.exact and 1 or variants[key.itemID]
+                deal.stage = "found"
+                deals[#deals + 1] = deal
+            end
+        end
+    end
+    return ns.Deals.Sort(deals)
+end
+
+-- How many of the scanned gear versions the price file knows exactly.
+-- A low share means versions are being judged by a shared average.
+function Scanner.VersionMatches(results)
+    local matched, versioned = 0, 0
+    for _, row in ipairs(results) do
+        local key = row.itemKey
+        if key and key.itemSuffix and key.itemSuffix ~= 0 then
+            versioned = versioned + 1
+            local record = ns.Data.Get(key.itemID, key.itemSuffix)
+            if record and record.exact then matched = matched + 1 end
+        end
+    end
+    return matched, versioned
+end
+
+local function finish(reason)
+    local run = state.run
+    if not run then return end
+    state.run = nil
+    local ok, results = api("GetBrowseResults")
+    if reason == "complete" and ok and type(results) == "table" then
+        state.deals = Scanner.Evaluate(results)
+        state.seen = #results
+        state.scannedAt = time()
+        ns.Print(("scan finished: %d items in %.0f s, %d deals."):format(
+            #results, now() - run.started, #state.deals))
+        announce(#state.deals)
+        local matched, versioned = Scanner.VersionMatches(results)
+        if versioned > 0 then
+            ns.Print(("%d of %d gear versions have their own price."):format(matched, versioned))
+        end
+    else
+        ns.Print("scan stopped: " .. tostring(reason) .. ".")
+    end
+    changed("scan")
+end
+
+local function onPage()
+    local run = state.run
+    if not run then return end
+    run.pages = run.pages + 1
+    local okFull, full = api("HasFullBrowseResults")
+    if not okFull then return finish("the game did not answer") end
+    if full then return finish("complete") end
+    if run.pages >= MAX_PAGES then return finish("page limit reached") end
+    local ok = api("RequestMoreBrowseResults")
+    if not ok then return finish("the game refused the next page") end
+    changed("progress")
+end
+
+-- Returns true, or false and a short reason.
+function Scanner.Start()
+    if not state.open then return false, "open the auction house first" end
+    if state.run then return false, "a scan is already running" end
+    if ns.Data.Count() == 0 then return false, "no price data loaded" end
+    local ok, err = api("SendBrowseQuery", {
+        searchString = "", sorts = {}, filters = {}, itemClassFilters = {},
+    })
+    if not ok then return false, "the game refused the scan (" .. tostring(err) .. ")" end
+    state.run = { started = now(), pages = 0 }
+    changed("progress")
+    return true
+end
+
+function Scanner.IsOpen() return state.open end
+function Scanner.IsScanning() return state.run ~= nil end
+function Scanner.Pages() return state.run and state.run.pages or 0 end
+function Scanner.Deals() return state.deals end
+function Scanner.Seen() return state.seen end
+function Scanner.ScannedAt() return state.scannedAt end
+
+-- The skip list: items the player never wants flagged again.
+local function skipped()
+    MagpieDB = MagpieDB or {}
+    MagpieDB.skip = MagpieDB.skip or {}
+    return MagpieDB.skip
+end
+
+function Scanner.IsSkipped(itemID)
+    return skipped()[itemID] == true
+end
+
+function Scanner.SkippedCount()
+    local count = 0
+    for _ in pairs(skipped()) do count = count + 1 end
+    return count
+end
+
+function Scanner.ClearSkipped()
+    MagpieDB.skip = {}
+end
+
+-- Adds a deal's item to the skip list and removes every row of it.
+function Scanner.Skip(deal)
+    skipped()[deal.itemID] = true
+    for index = #state.deals, 1, -1 do
+        if state.deals[index].itemID == deal.itemID then table.remove(state.deals, index) end
+    end
+    ns.Print(("%s will not be flagged again. /magpie skip clear undoes all skips."):format(
+        ns.ItemLabel(deal.itemID)))
+    changed("deals")
+end
+
+-- A sound and an on-screen line when a scan turns up deals.
+function announce(count)
+    if count == 0 or not (ns.settings and ns.settings.dealSound) then return end
+    pcall(function()
+        PlaySound(SOUNDKIT and SOUNDKIT.AUCTION_WINDOW_OPEN or 5274, "Master")
+    end)
+    pcall(function()
+        UIErrorsFrame:AddMessage(("Magpie: %d deals found"):format(count), 1, 0.82, 0)
+    end)
+end
+
+-- Drops a deal from the list, for example after it was bought or is gone.
+function Scanner.Remove(deal)
+    for index, other in ipairs(state.deals) do
+        if other == deal then
+            table.remove(state.deals, index)
+            break
+        end
+    end
+    changed("deals")
+end
+
+local frame = CreateFrame("Frame")
+for _, event in ipairs({
+    "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED",
+    "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED",
+    "AUCTION_HOUSE_BROWSE_FAILURE",
+}) do
+    pcall(frame.RegisterEvent, frame, event)
+end
+frame:SetScript("OnEvent", function(_, event)
+    if event == "AUCTION_HOUSE_SHOW" then
+        state.open = true
+        changed("open")
+    elseif event == "AUCTION_HOUSE_CLOSED" then
+        state.open = false
+        if state.run then finish("auction house closed") end
+        changed("closed")
+    elseif event == "AUCTION_HOUSE_BROWSE_FAILURE" then
+        finish("the game reported a browse failure")
+    else
+        onPage()
+    end
+end)

@@ -24,3 +24,7 @@ Minimap.lua
 Tooltip.lua
 Crafting.lua
 Commands.lua
+
+# This file and the .lua and icon files beside it are the old flat layout,
+# frozen at 0.6.1 for updaters older than 0.7.0. The live addon is in Code,
+# Data and Media, and its real .toc is Code\Magpie.toc.

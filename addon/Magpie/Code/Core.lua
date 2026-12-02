@@ -1,0 +1,191 @@
+-- Magpie: shared namespace, settings and small helpers.
+--
+-- Magpie never buys, bids, posts or cancels by itself. Anything that spends
+-- gold happens only from a click or typed command made by the player.
+
+local ADDON_NAME, ns = ...
+
+ns.name = ADDON_NAME
+ns.version = "0.7.0"
+
+-- All prices are in copper.
+ns.defaults = {
+    house = 114,             -- auction house id from the price file (114: EU Normal Horde)
+    maxPriceRatio = 0.60,    -- flag when price is at or below this share of market value
+    minProfit = 10000,       -- per auction, after the cut and deposit (1g)
+    minSalesPerDay = 0.3,    -- skip items selling slower than this, once sell speed is known
+    minHours = 12,           -- hourly snapshots of history needed before trusting a value
+    auctionCut = 0.05,       -- share the auction house keeps on a sale
+    depositPerUnit = 0,      -- listing deposit to subtract, per unit
+    maxSpendPerItem = 500000, -- never flag a single purchase above this (50g)
+    maxDataAgeHours = 6,     -- warn when the price file is older than this
+    dealsShown = 15,
+    showWithAuctionHouse = true, -- open the deals window with the auction house
+    dealSound = true,        -- play a sound when a scan finds deals
+    tooltipPrices = true,    -- show Magpie's value on item tooltips
+    showMinimap = true,      -- show the minimap button
+    minimapAngle = 215,      -- where the button sits around the minimap, in degrees
+    postDuration = 2,        -- auction length when posting: 1 = 12 h, 2 = 24 h, 3 = 48 h
+    undercutPercent = 0,     -- undercut the lowest listing by this share (0 = the smallest step)
+}
+
+-- Number settings the player can change. `low`, `high` and `step` are in
+-- the units the player types and sees; `store` turns those into the saved
+-- value and `read` turns it back.
+ns.Options = {
+    { name = "discount", key = "maxPriceRatio", low = 5, high = 95, step = 5,
+      label = "Discount needed",
+      help = "percent below market value needed to flag (40 means 40% off)",
+      store = function(v) return 1 - v / 100 end,
+      read = function(v) return math.floor((1 - v) * 100 + 0.5) end,
+      show = function(v) return ("%d%%"):format(math.floor((1 - v) * 100 + 0.5)) end },
+    { name = "profit", key = "minProfit", low = 0, high = 100000, step = 0.5,
+      label = "Smallest profit",
+      help = "smallest profit worth flagging, in gold",
+      store = function(v) return math.floor(v * 10000 + 0.5) end,
+      read = function(v) return v / 10000 end,
+      show = function(v) return ns.FormatMoney(v) end },
+    { name = "spend", key = "maxSpendPerItem", low = 1, high = 1000000, step = 10,
+      label = "Most to spend on one buy",
+      help = "most to spend on one purchase, in gold",
+      store = function(v) return math.floor(v * 10000 + 0.5) end,
+      read = function(v) return v / 10000 end,
+      show = function(v) return ns.FormatMoney(v) end },
+    { name = "sales", key = "minSalesPerDay", low = 0, high = 1000, step = 0.1,
+      label = "Fewest sales a day",
+      help = "fewest sales a day worth flagging, once sell speed is known",
+      store = function(v) return math.floor(v * 10 + 0.5) / 10 end,
+      read = function(v) return v end,
+      show = function(v) return tostring(v) end },
+    { name = "hours", key = "minHours", low = 1, high = 720, step = 1,
+      label = "Hours of price history",
+      help = "hourly price snapshots needed before an item is trusted",
+      store = function(v) return math.floor(v) end,
+      read = function(v) return v end,
+      show = function(v) return tostring(v) end },
+    { name = "length", key = "postDuration", low = 1, high = 3, step = 1,
+      label = "Auction length when posting",
+      help = "how long your auctions run: 1 is 12 hours, 2 is 24 hours, 3 is 48 hours",
+      store = function(v) return math.floor(v) end,
+      read = function(v) return v end,
+      show = function(v) return ({ "12 hours", "24 hours", "48 hours" })[v] or tostring(v) end },
+    { name = "undercut", key = "undercutPercent", low = 0, high = 50, step = 1,
+      label = "Undercut the lowest by",
+      help = "percent to undercut the lowest listing by when posting (0 means by the smallest coin)",
+      store = function(v) return math.floor(v) end,
+      read = function(v) return v end,
+      show = function(v) return v == 0 and "smallest coin" or ("%d%%"):format(v) end },
+}
+
+-- On/off settings, in the order the settings menu lists them.
+ns.Toggles = {
+    { key = "showWithAuctionHouse", label = "Open with the auction house" },
+    { key = "dealSound", label = "Sound when a scan finds deals" },
+    { key = "tooltipPrices", label = "Prices on item tooltips" },
+    { key = "showMinimap", label = "Minimap button" },
+}
+
+-- Sets a number setting from the value the player typed or clicked to.
+-- Returns true or false, and a sentence to show either way.
+function ns.SetOption(name, typed)
+    for _, item in ipairs(ns.Options) do
+        if item.name == name then
+            if not typed or typed < item.low or typed > item.high then
+                return false, ("%s needs a number from %d to %d."):format(name, item.low, item.high)
+            end
+            ns.settings[item.key] = item.store(typed)
+            return true, ("%s is now %s. Scan again to apply it."):format(
+                name, item.show(ns.settings[item.key]))
+        end
+    end
+    return false, "no setting called " .. tostring(name) .. "."
+end
+
+-- Moves a number setting one step up or down, staying inside its range.
+function ns.StepOption(name, direction)
+    for _, item in ipairs(ns.Options) do
+        if item.name == name then
+            local typed = item.read(ns.settings[item.key]) + direction * item.step
+            typed = math.max(item.low, math.min(item.high, typed))
+            return ns.SetOption(name, typed)
+        end
+    end
+    return false, "no setting called " .. tostring(name) .. "."
+end
+
+function ns.ResetOptions()
+    for _, item in ipairs(ns.Options) do ns.settings[item.key] = ns.defaults[item.key] end
+end
+
+function ns.InitSettings()
+    MagpieDB = MagpieDB or {}
+    MagpieDB.settings = MagpieDB.settings or {}
+    local settings = MagpieDB.settings
+    for key, value in pairs(ns.defaults) do
+        if settings[key] == nil then settings[key] = value end
+    end
+    ns.settings = settings
+    return settings
+end
+
+function ns.Print(message)
+    print("|cff66ccffMagpie|r: " .. tostring(message))
+end
+
+-- 123456 -> "12g 34s 56c"
+function ns.FormatMoney(copper)
+    copper = math.floor(tonumber(copper) or 0)
+    local sign = ""
+    if copper < 0 then
+        sign = "-"
+        copper = -copper
+    end
+    local gold = math.floor(copper / 10000)
+    local silver = math.floor((copper % 10000) / 100)
+    local rest = copper % 100
+    if gold > 0 then
+        return ("%s%dg %02ds %02dc"):format(sign, gold, silver, rest)
+    elseif silver > 0 then
+        return ("%s%ds %02dc"):format(sign, silver, rest)
+    end
+    return ("%s%dc"):format(sign, rest)
+end
+
+-- A shorter form for narrow columns: "12g 34s", "34s 56c" or "56c".
+function ns.ShortMoney(copper)
+    copper = math.floor(tonumber(copper) or 0)
+    local sign = copper < 0 and "-" or ""
+    copper = math.abs(copper)
+    local gold = math.floor(copper / 10000)
+    local silver = math.floor((copper % 10000) / 100)
+    if gold > 0 then return ("%s%dg %02ds"):format(sign, gold, silver) end
+    if silver > 0 then return ("%s%ds %02dc"):format(sign, silver, copper % 100) end
+    return ("%s%dc"):format(sign, copper)
+end
+
+-- A clickable chat link, with the name when the client already knows it.
+function ns.ItemLabel(itemID)
+    local name
+    if C_Item and C_Item.GetItemNameByID then
+        name = C_Item.GetItemNameByID(itemID)
+    end
+    if name then
+        return ("|Hitem:%d|h[%s]|h"):format(itemID, name)
+    end
+    return ("|Hitem:%d|h[item %d]|h"):format(itemID, itemID)
+end
+
+local frame = CreateFrame("Frame")
+frame:RegisterEvent("ADDON_LOADED")
+frame:SetScript("OnEvent", function(_, event, name)
+    if event ~= "ADDON_LOADED" or name ~= ADDON_NAME then return end
+    ns.InitSettings()
+    if ns.MinimapButton then ns.MinimapButton.Update() end
+    local ok, problem = ns.Data.Load()
+    if ok then
+        ns.Print(("price data loaded: %d items, %s old. Type /magpie for commands."):format(
+            ns.Data.Count(), ns.Data.AgeText()))
+    else
+        ns.Print("no price data yet (" .. tostring(problem) .. "). Type /magpie for commands.")
+    end
+end)
