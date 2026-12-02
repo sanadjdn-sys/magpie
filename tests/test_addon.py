@@ -70,6 +70,7 @@ C_AuctionHouse = {
     GetItemSearchResultInfo = function(key, i) return ah.items[key.itemID][i] end,
     GetNumCommoditySearchResults = function(id) return #(ah.commodities[id] or {}) end,
     GetCommoditySearchResultInfo = function(id, i) return ah.commodities[id][i] end,
+    GetItemCommodityStatus = function(id) return (not gearOnly and (id == 2447 or id == 7000)) and 2 or 1 end,
     PlaceBid = function(id, amount) note("PlaceBid", id, amount) end,
     StartCommoditiesPurchase = function(id, n) note("StartCommoditiesPurchase", id, n) end,
     ConfirmCommoditiesPurchase = function(id, n) note("ConfirmCommoditiesPurchase", id, n) end,
@@ -225,6 +226,33 @@ def test_scan_and_buy(files):
     assert len(confirm) == 1 and confirm[0].args[1] == 7000 and confirm[0].args[2] == 15
     g.fire("COMMODITY_PURCHASE_SUCCEEDED")
     assert len(list(ns.Scanner.Deals().values())) == 2
+
+    # Cheap stackable goods are flagged by the whole stack, then cut down to
+    # the units that are really cheap when checked.
+    lua.execute("""ah.browse = {
+        { itemKey = { itemID = 2447, itemLevel = 1, itemSuffix = 0 }, minPrice = 500, totalQuantity = 900 },
+    }""")
+    g.gearOnly = True
+    assert len(list(ns.Scanner.Evaluate(g.ah.browse).values())) == 0, "gear is never judged by the stack"
+    g.gearOnly = False
+    bulk = ns.Scanner.Evaluate(g.ah.browse)
+    herb = bulk[1]
+    assert herb.itemID == 2447 and herb.bulk and herb.quantity == 900
+    assert herb.profit == (1900 - 500) * 900 and "if all 900 are this cheap" in ns.UI.RowText(herb)
+    lua.execute("""ah.commodities[2447] = {
+        { unitPrice = 500, quantity = 20 }, { unitPrice = 1100, quantity = 30 },
+        { unitPrice = 1300, quantity = 500 },
+    }""")
+    assert ns.Buy.Check(herb) is True
+    g.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2447)
+    assert herb.stage == "ready" and herb.quantity == 50 and herb.cost == 500 * 20 + 1100 * 30
+    assert herb.profit == 1900 * 50 - herb.cost and "for 50" in ns.UI.RowText(herb)
+    lua.execute("ah.commodities[2447] = { { unitPrice = 500, quantity = 3 }, { unitPrice = 1300, quantity = 500 } }")
+    assert ns.Buy.Check(herb) is True
+    g.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2447)
+    assert herb.stage == "failed" and "profit too small" in herb.note
+    ns.Buy.Reset()
+    lua.execute("for i = 2, 6 do ah.browse[i] = ah.browse[1] end")
 
     # The same steps by typed command, with the window closed.
     ns.UI.Hide()

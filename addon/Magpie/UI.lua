@@ -33,7 +33,9 @@ function UI.RowText(deal)
         name or ("item " .. deal.itemID),
         ns.FormatMoney(deal.unitPrice), ns.FormatMoney(deal.reference),
         percent(deal.discount), ns.FormatMoney(deal.profit))
-    if deal.quantity and deal.quantity > 1 then
+    if deal.bulk and (deal.stage == "found" or deal.stage == "checking") then
+        text = text .. (" if all %d are this cheap"):format(deal.quantity)
+    elseif deal.quantity and deal.quantity > 1 then
         text = text .. (" for %d"):format(deal.quantity)
     end
     if deal.kind == "vendor" then
