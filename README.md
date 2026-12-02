@@ -98,6 +98,30 @@ stack. The suggestion is just under the lowest listing when that listing is
 near or above the usual price, and the usual price otherwise.
 `/magpie sell` and `/magpie post <n> [gold]` do the same from chat.
 
+The list has columns for the item, its price, the usual price, the
+discount, the profit and how many sell a day. Clicking a column heading
+sorts by it. Right-click a row to put that item on the skip list, which
+keeps it out of every later scan (`/magpie skip clear` undoes all skips).
+The window remembers where it was dragged to.
+
+The minimap button opens the settings menu on a left-click and the deals
+window on a right-click. The menu changes the same settings as
+`/magpie set`, switches the deal sound, tooltip prices and the minimap
+button on or off, and picks the professions for crafting flips.
+
+**Watch list.** `/magpie watch <item id or link> <gold>` flags that item at
+or under your own price on every scan, whatever its usual price is.
+`/magpie watch` lists the items and `/magpie unwatch <item>` removes one.
+
+**Crafting flips.** The **Craft** tab and `/magpie craft` list recipes whose
+materials cost less on the auction house than the thing they make sells for,
+for the professions switched on in the settings menu. Materials are priced
+at what the cheapest stock is listed for; a material the auction house has
+never listed (usually a vendor one) is left out of the cost and mentioned.
+The recipe list is `Recipes.lua`, written by `tools/recipes.py` from
+Blizzard's API. Run the "Recipe list" workflow after a game patch and copy
+the file from the `recipes` branch into `addon/Magpie`.
+
 Nothing is bought, looked up or scanned without a click or a typed command,
 and each click does one step for one item. A scan never repeats by itself.
 

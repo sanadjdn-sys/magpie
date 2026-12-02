@@ -1,16 +1,23 @@
 ## Interface: 16001
 ## Title: Magpie
 ## Notes: Finds auctions listed well below their usual price. Buys nothing by itself.
-## Version: 0.3.0
+## Version: 0.4.0
+## IconTexture: Interface\AddOns\Magpie\icon
 ## SavedVariables: MagpieDB
 
 AppData.lua
+Recipes.lua
 Core.lua
 Data.lua
 Deals.lua
+Watch.lua
 Scanner.lua
 Ledger.lua
 Buy.lua
 Sell.lua
 UI.lua
+Settings.lua
+Minimap.lua
+Tooltip.lua
+Crafting.lua
 Commands.lua

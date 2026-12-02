@@ -68,34 +68,9 @@ local function showStatus()
         math.floor(s.maxPriceRatio * 100 + 0.5), ns.FormatMoney(s.minProfit), s.minHours))
 end
 
--- Settings the player can change: name, what it means, how typed values map
--- to the stored setting, and the allowed range in typed units.
-local SETTINGS = {
-    { name = "discount", key = "maxPriceRatio", low = 5, high = 95,
-      help = "percent below market value needed to flag (40 means 40% off)",
-      store = function(v) return 1 - v / 100 end,
-      show = function(v) return ("%d%%"):format(math.floor((1 - v) * 100 + 0.5)) end },
-    { name = "profit", key = "minProfit", low = 0, high = 100000,
-      help = "smallest profit worth flagging, in gold",
-      store = function(v) return math.floor(v * 10000 + 0.5) end,
-      show = function(v) return ns.FormatMoney(v) end },
-    { name = "spend", key = "maxSpendPerItem", low = 1, high = 1000000,
-      help = "most to spend on one purchase, in gold",
-      store = function(v) return math.floor(v * 10000 + 0.5) end,
-      show = function(v) return ns.FormatMoney(v) end },
-    { name = "sales", key = "minSalesPerDay", low = 0, high = 1000,
-      help = "fewest sales a day worth flagging, once sell speed is known",
-      store = function(v) return v end,
-      show = function(v) return tostring(v) end },
-    { name = "hours", key = "minHours", low = 1, high = 720,
-      help = "hourly price snapshots needed before an item is trusted",
-      store = function(v) return math.floor(v) end,
-      show = function(v) return tostring(v) end },
-}
-
 local function showSettings()
     ns.Print("settings (change with /magpie set <name> <number>, /magpie set defaults to undo):")
-    for _, item in ipairs(SETTINGS) do
+    for _, item in ipairs(ns.Options) do
         print(("  %s = %s   %s"):format(item.name, item.show(ns.settings[item.key]), item.help))
     end
 end
@@ -104,25 +79,13 @@ local function setSetting(argument)
     local name, value = (argument or ""):lower():match("^(%a+)%s*(%S*)$")
     if not name then return showSettings() end
     if name == "defaults" then
-        for _, item in ipairs(SETTINGS) do ns.settings[item.key] = ns.defaults[item.key] end
+        ns.ResetOptions()
         ns.Print("settings are back to their defaults. Scan again to apply them.")
         return
     end
-    for _, item in ipairs(SETTINGS) do
-        if item.name == name then
-            local number = tonumber(value)
-            if not number or number < item.low or number > item.high then
-                ns.Print(("%s needs a number from %d to %d."):format(name, item.low, item.high))
-                return
-            end
-            ns.settings[item.key] = item.store(number)
-            ns.Print(("%s is now %s. Scan again to apply it."):format(
-                name, item.show(ns.settings[item.key])))
-            return
-        end
-    end
-    ns.Print("no setting called " .. name .. ".")
-    showSettings()
+    local ok, message = ns.SetOption(name, tonumber(value))
+    ns.Print(message)
+    if not ok and message:find("^no setting") then showSettings() end
 end
 
 local function setHouse(argument)
@@ -240,6 +203,89 @@ local function post(argument)
     end
 end
 
+-- The watch list: /magpie watch <item> <gold> flags that item at or under
+-- that price on every scan.
+local function watch(argument)
+    argument = argument or ""
+    if argument == "" then
+        local all = ns.Watch.All()
+        if #all == 0 then
+            ns.Print("your watch list is empty. /magpie watch <item id or link> <gold> adds an item.")
+            return
+        end
+        ns.Print(("%d watched items:"):format(#all))
+        for _, entry in ipairs(all) do
+            print(("  %s at %s or less"):format(itemLabel(entry.itemID), ns.FormatMoney(entry.target)))
+        end
+        print("  /magpie unwatch <item id or link> removes one.")
+        return
+    end
+    if argument == "clear" then
+        ns.Watch.Clear()
+        ns.Print("watch list cleared.")
+        return
+    end
+    local itemID = tonumber(argument:match("item:(%d+)") or argument:match("^(%d+)"))
+    local gold = tonumber(argument:match("([%d%.]+)%s*g?$"))
+    if not itemID or not gold or gold <= 0 or not argument:find("%s") then
+        ns.Print("usage: /magpie watch <item id or shift-clicked link> <price in gold>, for example /magpie watch 2589 0.5")
+        return
+    end
+    local copper = math.floor(gold * 10000 + 0.5)
+    ns.Watch.Set(itemID, copper)
+    ns.Print(("watching %s: flagged at %s or less on every scan."):format(
+        itemLabel(itemID), ns.FormatMoney(copper)))
+end
+
+local function unwatch(argument)
+    local itemID = tonumber(argument and argument:match("item:(%d+)") or argument)
+    if itemID and ns.Watch.Remove(itemID) then
+        ns.Print("no longer watching " .. itemLabel(itemID) .. ".")
+    else
+        ns.Print("that item is not on your watch list. /magpie watch lists it.")
+    end
+end
+
+-- Crafting flips in chat, and choosing professions without the menu.
+local function craft(argument)
+    local professions = ns.Crafting.Professions()
+    if #professions == 0 then
+        ns.Print("no recipe list yet. Update the addon to get it.")
+        return
+    end
+    local name, switch = (argument or ""):lower():match("^(.-)%s*(o[nf]f?)$")
+    if name and name ~= "" then
+        local profession = ns.Crafting.Find(name)
+        if not profession then
+            ns.Print("no profession called " .. name .. ".")
+            return
+        end
+        ns.Crafting.SetTracked(profession.id, switch == "on")
+        ns.Print(("%s is now %s for crafting flips."):format(
+            profession.name, switch == "on" and "tracked" or "not tracked"))
+        return
+    end
+    if ns.Crafting.TrackedCount() == 0 then
+        local names = {}
+        for _, profession in ipairs(professions) do names[#names + 1] = profession.name end
+        ns.Print("pick your professions in /magpie settings, or type /magpie craft <profession> on. Known: "
+            .. table.concat(names, ", ") .. ".")
+        return
+    end
+    local found = ns.Crafting.List()
+    if #found == 0 then
+        ns.Print("no recipe is worth crafting from auction house materials right now.")
+        return
+    end
+    local shown = math.min(#found, ns.settings.dealsShown)
+    ns.Print(("%d recipes worth crafting (prices %s old), top %d:"):format(
+        #found, ns.Data.AgeText(), shown))
+    for index = 1, shown do
+        print(("  %d. %s"):format(index, ns.Crafting.RowText(found[index])))
+        print("     " .. ns.Crafting.MaterialsText(found[index]))
+    end
+end
+
 local function help()
     ns.Print("commands:")
     print("  /magpie              open or close the deals window")
@@ -252,6 +298,10 @@ local function help()
     print("  /magpie house <id>   choose which auction house's prices to use")
     print("  /magpie sell         what in your bags could be posted, with prices")
     print("  /magpie post <n>     post item n from that list")
+    print("  /magpie settings     open the settings menu")
+    print("  /magpie watch <item> <gold>  flag an item at or under your own price")
+    print("  /magpie craft        recipes worth crafting from auction house materials")
+    print("  /magpie skip <n>     never flag deal n's item again")
     print("  /magpie set          show or change the deal settings")
     print("  /magpie log          what you bought through Magpie and the expected profit")
     print("  /magpie status       what is loaded and the current settings")
@@ -279,6 +329,27 @@ SlashCmdList["MAGPIE"] = function(input)
         setHouse(argument)
     elseif command == "set" then
         setSetting(argument)
+    elseif command == "skip" then
+        if argument == "clear" then
+            ns.Scanner.ClearSkipped()
+            ns.Print("skip list cleared.")
+        else
+            local deal = ns.Scanner.Deals()[tonumber(argument) or 0]
+            if deal then
+                ns.Scanner.Skip(deal)
+            else
+                ns.Print(("%d items are skipped. /magpie skip <number> skips a deal, /magpie skip clear undoes all."):format(
+                    ns.Scanner.SkippedCount()))
+            end
+        end
+    elseif command == "watch" then
+        watch(argument)
+    elseif command == "unwatch" then
+        unwatch(argument)
+    elseif command == "craft" or command == "crafts" then
+        craft(argument)
+    elseif command == "settings" or command == "options" then
+        ns.Settings.Toggle()
     elseif command == "sell" then
         showSell()
     elseif command == "post" then

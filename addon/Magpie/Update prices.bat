@@ -15,7 +15,7 @@ rmdir /s /q "%TMPD%" 2>nul
 mkdir "%TMPD%" 2>nul
 curl -fsSL -o "%TMPD%\release.zip" "https://github.com/%REPO%/archive/refs/heads/release.zip" 2>nul
 if exist "%TMPD%\release.zip" tar -xf "%TMPD%\release.zip" -C "%TMPD%" 2>nul
-if exist "%NEW%\Magpie.toc" robocopy "%NEW%" . *.lua *.toc /XF AppData.lua /NJH /NJS /NFL /NDL /NP >nul
+if exist "%NEW%\Magpie.toc" robocopy "%NEW%" . *.lua *.toc *.tga /XF AppData.lua /NJH /NJS /NFL /NDL /NP >nul
 if exist "%NEW%\Magpie.toc" (echo Addon files are up to date.) else (echo Could not check for a new addon version. Carrying on with prices.)
 
 rem --- Price file, from the data branch. ---

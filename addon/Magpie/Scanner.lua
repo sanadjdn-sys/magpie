@@ -20,6 +20,7 @@ local state = {
 }
 
 local listeners = {}
+local announce -- defined further down
 
 -- Other files ask to be told when something changes (progress, new deals).
 function Scanner.OnChange(fn)
@@ -81,7 +82,8 @@ function Scanner.Evaluate(results, settings)
     local deals = {}
     for _, row in ipairs(results) do
         local key = row.itemKey
-        if key and key.itemID and row.minPrice and row.minPrice > 0 then
+        if key and key.itemID and row.minPrice and row.minPrice > 0
+            and (not Scanner.IsSkipped(key.itemID) or ns.Watch.Target(key.itemID)) then
             local vendor = vendorPrice(key.itemID)
             local deal = ns.Deals.Evaluate(key.itemID, row.minPrice, 1, vendor, settings,
                 key.itemSuffix)
@@ -126,6 +128,7 @@ local function finish(reason)
         state.scannedAt = time()
         ns.Print(("scan finished: %d items in %.0f s, %d deals."):format(
             #results, now() - run.started, #state.deals))
+        announce(#state.deals)
         local matched, versioned = Scanner.VersionMatches(results)
         if versioned > 0 then
             ns.Print(("%d of %d gear versions have their own price."):format(matched, versioned))
@@ -169,6 +172,49 @@ function Scanner.Pages() return state.run and state.run.pages or 0 end
 function Scanner.Deals() return state.deals end
 function Scanner.Seen() return state.seen end
 function Scanner.ScannedAt() return state.scannedAt end
+
+-- The skip list: items the player never wants flagged again.
+local function skipped()
+    MagpieDB = MagpieDB or {}
+    MagpieDB.skip = MagpieDB.skip or {}
+    return MagpieDB.skip
+end
+
+function Scanner.IsSkipped(itemID)
+    return skipped()[itemID] == true
+end
+
+function Scanner.SkippedCount()
+    local count = 0
+    for _ in pairs(skipped()) do count = count + 1 end
+    return count
+end
+
+function Scanner.ClearSkipped()
+    MagpieDB.skip = {}
+end
+
+-- Adds a deal's item to the skip list and removes every row of it.
+function Scanner.Skip(deal)
+    skipped()[deal.itemID] = true
+    for index = #state.deals, 1, -1 do
+        if state.deals[index].itemID == deal.itemID then table.remove(state.deals, index) end
+    end
+    ns.Print(("%s will not be flagged again. /magpie skip clear undoes all skips."):format(
+        ns.ItemLabel(deal.itemID)))
+    changed("deals")
+end
+
+-- A sound and an on-screen line when a scan turns up deals.
+function announce(count)
+    if count == 0 or not (ns.settings and ns.settings.dealSound) then return end
+    pcall(function()
+        PlaySound(SOUNDKIT and SOUNDKIT.AUCTION_WINDOW_OPEN or 5274, "Master")
+    end)
+    pcall(function()
+        UIErrorsFrame:AddMessage(("Magpie: %d deals found"):format(count), 1, 0.82, 0)
+    end)
+end
 
 -- Drops a deal from the list, for example after it was bought or is gone.
 function Scanner.Remove(deal)

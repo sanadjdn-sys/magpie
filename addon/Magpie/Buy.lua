@@ -100,6 +100,8 @@ local function onCommodityResults(itemID)
     local limit
     if deal.kind == "vendor" then
         limit = deal.reference - 1
+    elseif deal.kind == "watch" then
+        limit = deal.target
     else
         limit = deal.reference * settings.maxPriceRatio
     end
@@ -122,11 +124,13 @@ local function onCommodityResults(itemID)
         profit = deal.reference * quantity - total
     else
         profit = ns.Deals.NetSale(deal.reference, settings) * quantity - total
-        if profit < settings.minProfit then return fail(deal, "gone (profit too small)") end
+        if deal.kind ~= "watch" and profit < settings.minProfit then
+            return fail(deal, "gone (profit too small)")
+        end
     end
     deal.unitPrice, deal.quantity, deal.cost = total / quantity, quantity, total
     deal.profit = profit
-    deal.discount = 1 - deal.unitPrice / deal.reference
+    deal.discount = math.max(0, 1 - deal.unitPrice / deal.reference)
     deal.auctionID, deal.commodity = nil, true
     deal.stage = "ready"
     refresh()
