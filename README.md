@@ -55,6 +55,8 @@ downloads the auction snapshot for each configured house, reduces it to a
 lowest price, a low-end price and a quantity per item, and keeps 30 days of
 daily values. The result is published on the `data` branch:
 
+- `seen/` and `sales/` hold the last snapshot's auction ids and the units
+  that left the house per day, which give the sell speed.
 - `AppData.lua` is the file the addon loads. Per item it holds a market value
   (the median of the last 14 daily values), the days and hourly snapshots of
   data behind it, and the latest lowest price, low-end price and quantity. Prices are in copper.
@@ -108,10 +110,19 @@ Commands:
   empties it.
 - `/magpie status` shows what is loaded and the current settings.
 
-Known limits: an item id that comes in several versions (random stats) shares
-one average, and is marked in the list. Cheap stackable goods are flagged as
-if every unit listed sold at the lowest price; Check then keeps only the
-units that really are cheap.
+Gear with random stats is priced per version when the price file knows that
+version, and falls back to the item's shared average (marked in the list)
+when it does not. After a scan, chat reports how many scanned versions had
+their own price.
+
+Once the collector has a day of comparisons it also publishes how many units
+of each item leave the auction house per day. Items selling slower than
+`/magpie set sales` (default 0.3 a day) are not flagged. A listing that
+vanished with time to spare counts as sold, so cancelled auctions inflate
+the figure a little.
+
+Stackable goods are flagged as if every unit listed sold at the lowest price;
+Check then keeps only the units that really are cheap.
 
 ## Data source
 

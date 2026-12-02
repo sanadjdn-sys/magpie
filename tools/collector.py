@@ -48,6 +48,8 @@ LOW_QUANTILE = 0.15   # price below which the cheapest 15% of stock is listed
 MARKET_DAYS = 14      # market value is the median of this many daily values
 KEEP_DAYS = 30        # daily values older than this are dropped
 KEEP_HOUR_FILES = 2   # days of per-snapshot detail to keep
+SALES_DAYS = 7        # sell speed is measured over this many days
+SALES_MIN_HOURS = 24  # hours of comparisons needed before a sell speed is published
 APPDATA_VERSION = 2
 
 summary = []
@@ -108,8 +110,24 @@ def unit_price(row):
     return buyout // quantity
 
 
+def version_key(item):
+    """"itemID:bonus" for gear that comes in versions, else None.
+
+    Random-stat gear carries one id in `bonus_lists` that names its version
+    ("of the Monkey" and so on). Each version is priced on its own as well as
+    under the plain item id.
+    """
+    bonus = item.get("bonus_lists")
+    if isinstance(bonus, list) and len(bonus) == 1 and isinstance(bonus[0], int):
+        return f"{item['id']}:{bonus[0]}"
+    return None
+
+
 def reduce_snapshot(rows):
-    """Turns raw auction rows into {item_id: [min, low, quantity]}."""
+    """Turns raw auction rows into {key: [min, low, quantity]}.
+
+    The key is the item id, plus an "itemID:bonus" entry per gear version.
+    """
     listings = {}
     for row in rows:
         item = row.get("item")
@@ -119,6 +137,9 @@ def reduce_snapshot(rows):
             continue
         quantity = row.get("quantity") or 1
         listings.setdefault(item_id, []).append((price, quantity))
+        version = version_key(item)
+        if version:
+            listings.setdefault(version, []).append((price, quantity))
 
     reduced = {}
     for item_id, offers in listings.items():
@@ -236,6 +257,90 @@ def market_values(daily):
 
 
 # --------------------------------------------------------------------------
+# Sell speed
+# --------------------------------------------------------------------------
+
+TIME_LEFT = {"SHORT": 0, "MEDIUM": 1, "LONG": 2, "VERY_LONG": 3}
+
+
+def index_rows(rows):
+    """{auction id: [item id, quantity, time-left code]} for one snapshot."""
+    index = {}
+    for row in rows:
+        item = row.get("item")
+        if isinstance(item, dict) and isinstance(item.get("id"), int) and "id" in row:
+            index[str(row["id"])] = [
+                item["id"], row.get("quantity") or 1, TIME_LEFT.get(row.get("time_left"), 0)]
+    return index
+
+
+def count_sales(previous, current, gap_seconds):
+    """Units per item that left the auction house between two snapshots.
+
+    A listing that vanished while it still had more time left than the gap
+    cannot have expired, so it was bought (or, less often, cancelled). A
+    listing whose quantity dropped was partly bought. Returns None when the
+    gap is too long to tell expiry from a sale.
+    """
+    if gap_seconds <= 2 * 3600:
+        needed = TIME_LEFT["LONG"]        # at least 2 hours were left
+    elif gap_seconds <= 12 * 3600:
+        needed = TIME_LEFT["VERY_LONG"]   # at least 12 hours were left
+    else:
+        return None
+    sold = {}
+    for auction_id, (item_id, quantity, left) in previous.items():
+        now = current.get(auction_id)
+        if now is None:
+            if left >= needed:
+                sold[item_id] = sold.get(item_id, 0) + quantity
+        elif now[1] < quantity:
+            sold[item_id] = sold.get(item_id, 0) + quantity - now[1]
+    return sold
+
+
+def record_sales(data_dir, house, stamp, rows):
+    """Compares this snapshot with the last one and adds to the day's sales."""
+    seen_path = os.path.join(data_dir, "seen", f"{house}.json.gz")
+    sales_path = os.path.join(data_dir, "sales", f"{house}.json.gz")
+    seen = read_gz(seen_path, None)
+    sales = read_gz(sales_path, {})
+    current = index_rows(rows)
+    if seen and seen.get("stamp") and stamp > seen["stamp"]:
+        gap = stamp - seen["stamp"]
+        sold = count_sales(seen["rows"], current, gap)
+        if sold is not None:
+            day = sales.setdefault(day_of(stamp), {"hours": 0, "items": {}})
+            day["hours"] = round(day["hours"] + gap / 3600, 2)
+            for item_id, units in sold.items():
+                key = str(item_id)
+                day["items"][key] = day["items"].get(key, 0) + units
+    for old in sorted(sales)[:-SALES_DAYS]:
+        del sales[old]
+    write_gz(seen_path, {"stamp": stamp, "rows": current})
+    write_gz(sales_path, sales)
+    return sales
+
+
+def sales_rates(sales):
+    """{item id: units sold per day}, or {} until enough hours are covered."""
+    hours = sum(day["hours"] for day in sales.values())
+    if hours < SALES_MIN_HOURS:
+        return {}
+    totals = {}
+    for day in sales.values():
+        for item_id, units in day["items"].items():
+            totals[item_id] = totals.get(item_id, 0) + units
+    return {item_id: units * 24 / hours for item_id, units in totals.items()}
+
+
+def encode_sales(rates):
+    """"id,tenths;" per item: units sold per day, times ten."""
+    return ";".join(
+        f"{item_id},{int(round(rates[item_id] * 10))}" for item_id in sorted(rates, key=int))
+
+
+# --------------------------------------------------------------------------
 # AppData.lua
 # --------------------------------------------------------------------------
 
@@ -246,11 +351,22 @@ def encode_items(market, latest):
     snapshot. A single string keeps the addon's load time and memory small.
     """
     parts = []
-    for item_id in sorted(market, key=int):
+    for item_id in sorted((k for k in market if ":" not in str(k)), key=int):
         value, days, hours = market[item_id]
         current = latest.get(item_id) or latest.get(int(item_id)) or [0, 0, 0]
         parts.append(
             f"{item_id},{value},{days},{current[0]},{current[1]},{current[2]},{hours}")
+    return ";".join(parts)
+
+
+def encode_versions(market, latest):
+    """Like encode_items, for "itemID:bonus" keys: id:bonus,marketValue,...;"""
+    parts = []
+    keys = [k for k in market if ":" in str(k)]
+    for key in sorted(keys, key=lambda k: tuple(int(n) for n in k.split(":"))):
+        value, days, hours = market[key]
+        current = latest.get(key) or [0, 0, 0]
+        parts.append(f"{key},{value},{days},{current[0]},{current[1]},{current[2]},{hours}")
     return ";".join(parts)
 
 
@@ -259,6 +375,7 @@ def write_appdata(data_dir, houses):
         "-- Generated by tools/collector.py. Do not edit by hand.",
         "-- Price data comes from Blizzard's Game Data API. Magpie is not affiliated with or endorsed by Blizzard.",
         "-- Prices are in copper. Item fields: id,marketValue,days,min,low,quantity,hours",
+        "-- versions: the same fields per gear version, keyed id:bonus. sales: id,units sold per day x10.",
         "MagpieAppData = {",
         f"  version = {APPDATA_VERSION},",
         f"  generated = {int(time.time())},",
@@ -273,6 +390,8 @@ def write_appdata(data_dir, houses):
             f"      days = {info['days']},",
             f"      count = {info['count']},",
             f'      items = "{info["items"]}",',
+            f'      versions = "{info.get("versions", "")}",',
+            f'      sales = "{info.get("sales", "")}",',
             "    },",
         ]
     lines += ["  },", "}", ""]
@@ -305,6 +424,7 @@ def collect(data_dir, dry_run):
         status = {}
 
     fields = Counter()
+    extras = []
     appdata = {}
     failures = 0
     note()
@@ -324,9 +444,13 @@ def collect(data_dir, dry_run):
             previous = status.get(str(house), {}).get("snapshot")
             if daily and previous:
                 market = market_values(daily)
+                sales = read_gz(os.path.join(data_dir, "sales", f"{house}.json.gz"), {})
                 appdata[house] = {
                     "snapshot": previous, "days": len(daily),
-                    "count": len(market), "items": encode_items(market, {}),
+                    "count": sum(1 for k in market if ":" not in k),
+                    "items": encode_items(market, {}),
+                    "versions": encode_versions(market, {}),
+                    "sales": encode_sales(sales_rates(sales)),
                 }
             continue
 
@@ -345,19 +469,31 @@ def collect(data_dir, dry_run):
         if previous == stamp:
             result = "unchanged since last run"
             daily = read_gz(os.path.join(data_dir, "daily", f"{house}.json.gz"), {})
+            sales = read_gz(os.path.join(data_dir, "sales", f"{house}.json.gz"), {})
         else:
             daily = record_snapshot(data_dir, house, stamp, reduced)
-            status[str(house)] = {"snapshot": stamp, "items": len(reduced)}
+            sales = record_sales(data_dir, house, stamp, item_rows + commodity_rows)
+            status[str(house)] = {
+                "snapshot": stamp,
+                "items": sum(1 for k in reduced if ":" not in str(k)),
+            }
 
         market = market_values(daily)
+        latest = {str(k): v for k, v in reduced.items()}
+        rates = sales_rates(sales)
+        plain = sum(1 for k in market if ":" not in k)
         appdata[house] = {
             "snapshot": stamp,
             "days": len(daily),
-            "count": len(market),
-            "items": encode_items(market, {str(k): v for k, v in reduced.items()}),
+            "count": plain,
+            "items": encode_items(market, latest),
+            "versions": encode_versions(market, latest),
+            "sales": encode_sales(rates),
         }
+        extras.append(f"House {house}: {len(market) - plain:,} gear versions priced, "
+                      f"sell speed known for {len(rates):,} items.")
         when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(stamp))
-        note(f"| {house} | {when} | {result} | {len(reduced):,} | {len(market):,} | {len(daily)} |")
+        note(f"| {house} | {when} | {result} | {status[str(house)]['items']:,} | {plain:,} | {len(daily)} |")
 
     if appdata:
         write_appdata(data_dir, appdata)
@@ -366,6 +502,8 @@ def collect(data_dir, dry_run):
         size = os.path.getsize(os.path.join(data_dir, "AppData.lua"))
         note()
         note(f"AppData.lua: {size:,} bytes.")
+        for line in extras:
+            note(f"- {line}")
 
     if fields:
         note()

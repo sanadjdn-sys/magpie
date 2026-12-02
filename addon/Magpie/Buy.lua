@@ -82,7 +82,7 @@ local function onItemResults(itemKey)
     end
     if not best then return fail(deal, "no buyout listed any more") end
     local fresh, reason = ns.Deals.Evaluate(deal.itemID, best.unit, best.quantity,
-        deal.kind == "vendor" and deal.reference or nil)
+        deal.kind == "vendor" and deal.reference or nil, nil, deal.itemKey.itemSuffix)
     if not fresh then return fail(deal, "gone (" .. tostring(reason) .. ")") end
     deal.unitPrice, deal.quantity, deal.cost = best.unit, best.quantity, best.total
     deal.profit, deal.discount = fresh.profit, fresh.discount

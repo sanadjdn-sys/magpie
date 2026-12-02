@@ -18,8 +18,9 @@ end
 --   unitPrice   buyout per unit, in copper
 --   quantity    units in the listing (default 1)
 --   vendorPrice what a vendor pays per unit, if known
+--   version     the suffix id of random-stat gear, when the listing has one
 -- Returns a deal table, or nil and a short reason.
-function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings)
+function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, version)
     settings = settings or ns.settings
     quantity = quantity or 1
     if not unitPrice or unitPrice <= 0 then return nil, "no buyout" end
@@ -37,9 +38,12 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings)
         }
     end
 
-    local record = ns.Data.Get(itemID)
+    local record = ns.Data.Get(itemID, version)
     if not record or record.marketValue <= 0 then return nil, "no price history" end
     if record.hours < settings.minHours then return nil, "not enough history" end
+    local sold = ns.Data.SoldPerDay(itemID)
+    if sold == nil and ns.Data.HasSales() then sold = 0 end -- measured, and none left the house
+    if sold and sold < settings.minSalesPerDay then return nil, "sells too slowly" end
 
     local ratio = unitPrice / record.marketValue
     if ratio > settings.maxPriceRatio then return nil, "not cheap enough" end
@@ -53,7 +57,7 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings)
         kind = "market", itemID = itemID, unitPrice = unitPrice, quantity = quantity,
         cost = cost, reference = record.marketValue, profit = profit,
         discount = 1 - ratio, days = record.days, hours = record.hours,
-        score = profit * confidence,
+        score = profit * confidence, sold = sold, exact = record.exact,
     }
 end
 

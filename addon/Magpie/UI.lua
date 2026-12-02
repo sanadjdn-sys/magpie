@@ -38,6 +38,10 @@ function UI.RowText(deal)
     elseif deal.quantity and deal.quantity > 1 then
         text = text .. (" for %d"):format(deal.quantity)
     end
+    if deal.sold and deal.kind ~= "vendor" then
+        text = text .. (", sells %s a day"):format(
+            deal.sold >= 10 and ("%d"):format(deal.sold) or ("%.1f"):format(deal.sold))
+    end
     if deal.kind == "vendor" then
         text = text .. " [sell to a vendor]"
     elseif deal.variants and deal.variants > 1 then

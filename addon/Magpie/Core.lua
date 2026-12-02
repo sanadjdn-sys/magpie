@@ -13,6 +13,7 @@ ns.defaults = {
     house = 114,             -- auction house id from the price file (114: EU Normal Horde)
     maxPriceRatio = 0.60,    -- flag when price is at or below this share of market value
     minProfit = 10000,       -- per auction, after the cut and deposit (1g)
+    minSalesPerDay = 0.3,    -- skip items selling slower than this, once sell speed is known
     minHours = 12,           -- hourly snapshots of history needed before trusting a value
     auctionCut = 0.05,       -- share the auction house keeps on a sale
     depositPerUnit = 0,      -- listing deposit to subtract, per unit

@@ -296,6 +296,55 @@ def test_scan_and_buy(files):
     assert ns.Buy.Active() is None
 
 
+def test_versions_and_sales(files):
+    """Per-version gear prices and sell speed from the price file."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    g = lua.globals()
+    lua.execute("""MagpieAppData = { version = 2, generated = clock, region = "eu", houses = {
+        [114] = { snapshot = clock - 1800, days = 14, count = 3,
+            items = "9000,50000,14,0,0,0,300;2589,100000,14,0,0,0,300;818,200000,14,0,0,0,300",
+            versions = "9000:501,100000,14,0,0,0,300;9000:502,10000,14,0,0,0,300;9000:503,90000,1,0,0,0,3",
+            sales = "9000,2;2589,500" } } }""")
+    ns = load_addon(lua, files)
+    g.fire("ADDON_LOADED", "Magpie")
+    assert ns.Data.Get(9000).marketValue == 50000 and not ns.Data.Get(9000).exact
+    assert ns.Data.Get(9000, 501).marketValue == 100000 and ns.Data.Get(9000, 501).exact
+    assert ns.Data.Get(9000, 999).marketValue == 50000, "unknown versions fall back to the item"
+    assert ns.Data.Get(9000, 0).marketValue == 50000
+    assert ns.Data.SoldPerDay(9000) == 0.2 and ns.Data.SoldPerDay(2589) == 50 and ns.Data.HasSales()
+
+    # 9000 sells once every five days: too slow by default.
+    assert ns.Deals.Evaluate(9000, 30000, 1)[1] == "sells too slowly"
+    assert ns.Deals.Evaluate(818, 60000, 1)[1] == "sells too slowly", "measured, and nothing sold"
+    g.slash("set sales 0.1")
+    assert "sales is now 0.1" in g.output()
+    blended = ns.Deals.Evaluate(9000, 30000, 1)
+    assert blended.profit == 47500 - 30000 and blended.sold == 0.2 and not blended.exact
+    assert "sells 0.2 a day" in ns.UI.RowText(blended)
+
+    # The same listing judged as each version: a bargain as 501, overpriced as 502.
+    good = ns.Deals.Evaluate(9000, 30000, 1, None, None, 501)
+    assert good.exact and good.reference == 100000 and good.profit == 95000 - 30000
+    assert ns.Deals.Evaluate(9000, 30000, 1, None, None, 502)[1] == "not cheap enough"
+    assert ns.Deals.Evaluate(9000, 30000, 1, None, None, 503)[1] == "not enough history"
+
+    # The scanner uses the version from each row, and only warns about shared
+    # averages when the exact version was not in the price file.
+    lua.execute("""rows = {
+        { itemKey = { itemID = 9000, itemLevel = 20, itemSuffix = 501 }, minPrice = 30000, totalQuantity = 1 },
+        { itemKey = { itemID = 9000, itemLevel = 20, itemSuffix = 502 }, minPrice = 30000, totalQuantity = 1 },
+        { itemKey = { itemID = 9000, itemLevel = 20, itemSuffix = 777 }, minPrice = 20000, totalQuantity = 1 },
+    }""")
+    found = list(ns.Scanner.Evaluate(g.rows).values())
+    matched, versioned = ns.Scanner.VersionMatches(g.rows)
+    assert (matched, versioned) == (2, 3)
+    assert [(d.itemKey.itemSuffix, d.exact, d.variants) for d in found] == [(501, True, 1), (777, None, 3)]
+    assert "several versions" in ns.UI.RowText(found[1]) and "several versions" not in ns.UI.RowText(found[0])
+    g.slash("set defaults")
+    assert g.MagpieDB.settings.minSalesPerDay == 0.3
+
+
 def main():
     files = toc_files()
     assert files[0] == "AppData.lua" and all((ADDON / f).exists() for f in files)
@@ -418,17 +467,23 @@ def main():
     market = {"2589": (100000, 14, 300), "818": (200000, 7, 150)}
     latest = {"2589": [40000, 45000, 50]}
     with tempfile.TemporaryDirectory() as folder:
+        market["2589:77"] = (300000, 9, 200)
         collector.write_appdata(folder, {113: {
             "snapshot": 1796240000, "days": 14, "count": 2,
-            "items": collector.encode_items(market, latest)}})
+            "items": collector.encode_items(market, latest),
+            "versions": collector.encode_versions(market, latest),
+            "sales": collector.encode_sales({"2589": 3.26})}})
         lua.execute("MagpieAppData = nil")
         lua.execute(open(os.path.join(folder, "AppData.lua")).read())
     g.MagpieDB.settings.house = None
     assert ns.Data.Load() is True and ns.Data.Count() == 2
     assert ns.Data.Get(2589).min == 40000 and ns.Data.Get(818).quantity == 0
     assert ns.Data.Get(2589).hours == 300
+    assert ns.Data.Get(2589, 77).marketValue == 300000 and ns.Data.Get(2589, 77).hours == 200
+    assert ns.Data.SoldPerDay(2589) == 3.3 and ns.Data.SoldPerDay(818) is None
 
     test_scan_and_buy(files)
+    test_versions_and_sales(files)
     print("magpie addon: all checks passed")
 
 
