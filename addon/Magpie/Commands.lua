@@ -68,6 +68,59 @@ local function showStatus()
         math.floor(s.maxPriceRatio * 100 + 0.5), ns.FormatMoney(s.minProfit), s.minHours))
 end
 
+-- Settings the player can change: name, what it means, how typed values map
+-- to the stored setting, and the allowed range in typed units.
+local SETTINGS = {
+    { name = "discount", key = "maxPriceRatio", low = 5, high = 95,
+      help = "percent below market value needed to flag (40 means 40% off)",
+      store = function(v) return 1 - v / 100 end,
+      show = function(v) return ("%d%%"):format(math.floor((1 - v) * 100 + 0.5)) end },
+    { name = "profit", key = "minProfit", low = 0, high = 100000,
+      help = "smallest profit worth flagging, in gold",
+      store = function(v) return math.floor(v * 10000 + 0.5) end,
+      show = function(v) return ns.FormatMoney(v) end },
+    { name = "spend", key = "maxSpendPerItem", low = 1, high = 1000000,
+      help = "most to spend on one purchase, in gold",
+      store = function(v) return math.floor(v * 10000 + 0.5) end,
+      show = function(v) return ns.FormatMoney(v) end },
+    { name = "hours", key = "minHours", low = 1, high = 720,
+      help = "hourly price snapshots needed before an item is trusted",
+      store = function(v) return math.floor(v) end,
+      show = function(v) return tostring(v) end },
+}
+
+local function showSettings()
+    ns.Print("settings (change with /magpie set <name> <number>, /magpie set defaults to undo):")
+    for _, item in ipairs(SETTINGS) do
+        print(("  %s = %s   %s"):format(item.name, item.show(ns.settings[item.key]), item.help))
+    end
+end
+
+local function setSetting(argument)
+    local name, value = (argument or ""):lower():match("^(%a+)%s*(%S*)$")
+    if not name then return showSettings() end
+    if name == "defaults" then
+        for _, item in ipairs(SETTINGS) do ns.settings[item.key] = ns.defaults[item.key] end
+        ns.Print("settings are back to their defaults. Scan again to apply them.")
+        return
+    end
+    for _, item in ipairs(SETTINGS) do
+        if item.name == name then
+            local number = tonumber(value)
+            if not number or number < item.low or number > item.high then
+                ns.Print(("%s needs a number from %d to %d."):format(name, item.low, item.high))
+                return
+            end
+            ns.settings[item.key] = item.store(number)
+            ns.Print(("%s is now %s. Scan again to apply it."):format(
+                name, item.show(ns.settings[item.key])))
+            return
+        end
+    end
+    ns.Print("no setting called " .. name .. ".")
+    showSettings()
+end
+
 local function setHouse(argument)
     local id = tonumber(argument)
     if not id then
@@ -158,6 +211,7 @@ local function help()
     print("  /magpie deals        leads from the cloud price file")
     print("  /magpie price <item> market value for an item id or link")
     print("  /magpie house <id>   choose which auction house's prices to use")
+    print("  /magpie set          show or change the deal settings")
     print("  /magpie status       what is loaded and the current settings")
 end
 
@@ -181,6 +235,8 @@ SlashCmdList["MAGPIE"] = function(input)
         showStatus()
     elseif command == "house" then
         setHouse(argument)
+    elseif command == "set" then
+        setSetting(argument)
     else
         help()
     end
