@@ -177,6 +177,7 @@ end
 
 local function bought(deal)
     ns.Print(("bought %s for %s."):format(ns.ItemLabel(deal.itemID), ns.FormatMoney(deal.cost)))
+    ns.Ledger.Bought(deal)
     active = nil
     ns.Scanner.Remove(deal)
 end

@@ -212,6 +212,7 @@ local function help()
     print("  /magpie price <item> market value for an item id or link")
     print("  /magpie house <id>   choose which auction house's prices to use")
     print("  /magpie set          show or change the deal settings")
+    print("  /magpie log          what you bought through Magpie and the expected profit")
     print("  /magpie status       what is loaded and the current settings")
 end
 
@@ -237,6 +238,13 @@ SlashCmdList["MAGPIE"] = function(input)
         setHouse(argument)
     elseif command == "set" then
         setSetting(argument)
+    elseif command == "log" then
+        if argument == "clear" then
+            ns.Ledger.Clear()
+            ns.Print("purchase log cleared.")
+        else
+            ns.Ledger.Print()
+        end
     else
         help()
     end

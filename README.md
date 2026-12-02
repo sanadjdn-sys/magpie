@@ -103,6 +103,9 @@ Commands:
 - `/magpie set` shows the deal settings. `/magpie set discount 50`,
   `set profit 2`, `set spend 100` and `set hours 24` change them, and
   `/magpie set defaults` restores them.
+- `/magpie log` lists purchases made through Magpie with the gold spent and
+  the profit to expect if each sells at its usual price. `/magpie log clear`
+  empties it.
 - `/magpie status` shows what is loaded and the current settings.
 
 Known limits: an item id that comes in several versions (random stats) shares

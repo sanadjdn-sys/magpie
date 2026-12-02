@@ -201,6 +201,10 @@ def test_scan_and_buy(files):
     g.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 22)
     assert "bought" in g.output() and len(list(ns.Scanner.Deals().values())) == 3
 
+    assert len(list(g.MagpieDB.ledger.values())) == 1
+    entry = g.MagpieDB.ledger[1]
+    assert entry.itemID == 2589 and entry.cost == 41000 and entry.value == 100000 and entry.quantity == 1
+
     # Stackable goods: check, quote, confirm. A higher quote is refused.
     lua.execute("""ah.commodities[7000] = {
         { unitPrice = 100, quantity = 5 }, { unitPrice = 200, quantity = 10 },
@@ -226,6 +230,18 @@ def test_scan_and_buy(files):
     assert len(confirm) == 1 and confirm[0].args[1] == 7000 and confirm[0].args[2] == 15
     g.fire("COMMODITY_PURCHASE_SUCCEEDED")
     assert len(list(ns.Scanner.Deals().values())) == 2
+
+    # The purchase log adds up what was spent and what it should bring in.
+    total = ns.Ledger.Summary()
+    assert total.purchases == 2 and total.units == 16 and total.spent == 41000 + 2500
+    assert total.expected == 95000 + 900 * 15 and total.profit == total.expected - total.spent
+    g.output()
+    g.slash("log")
+    text = g.output()
+    assert "today: 2 purchases, spent 4g 35s 00c" in text and "[Linen Cloth]" in text, text
+    g.clock = g.clock + 2 * 86400
+    assert ns.Ledger.Summary(86400).purchases == 0 and ns.Ledger.Summary(604800).purchases == 2
+    g.clock = g.clock - 2 * 86400
 
     # Cheap stackable goods are flagged by the whole stack, then cut down to
     # the units that are really cheap when checked.
