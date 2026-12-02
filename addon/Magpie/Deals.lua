@@ -27,6 +27,24 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
     local cost = unitPrice * quantity
     if cost > settings.maxSpendPerItem then return nil, "over spend cap" end
 
+    -- An item on the watch list at or under the player's own price is
+    -- flagged whatever its usual price is.
+    local target = ns.Watch and ns.Watch.Target(itemID)
+    if target and unitPrice <= target then
+        local record = ns.Data.Get(itemID, version)
+        local known = record and record.marketValue > 0
+        local reference = known and record.marketValue or target
+        return {
+            kind = "watch", itemID = itemID, unitPrice = unitPrice, quantity = quantity,
+            cost = cost, reference = reference, target = target,
+            profit = known and (Deals.NetSale(reference, settings) - unitPrice) * quantity or 0,
+            discount = math.max(0, 1 - unitPrice / reference),
+            days = known and record.days or 0, hours = known and record.hours or 0,
+            score = 1e12 - unitPrice / target, sold = ns.Data.SoldPerDay(itemID),
+            exact = known and record.exact or nil,
+        }
+    end
+
     -- Selling to a vendor for more than the listing costs needs no history
     -- and carries no resale risk, so it is checked first.
     if vendorPrice and vendorPrice > unitPrice then

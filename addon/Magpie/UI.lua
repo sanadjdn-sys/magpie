@@ -9,12 +9,32 @@ ns.UI = UI
 
 local ROWS = 12
 local ROW_HEIGHT = 22
-local WIDTH = 560
+local WIDTH = 700
+local SCROLL_WIDTH = 14
+local BUTTON_WIDTH = 120
 
-local window, statusText, scanButton, modeButton
-local mode = "deals" -- "deals" lists scan results, "sell" lists the bags
+-- The columns of the deals list. `width` is in pixels.
+local COLUMNS = {
+    { key = "name", title = "Item", width = 204, align = "LEFT" },
+    { key = "price", title = "Price", width = 66, align = "RIGHT" },
+    { key = "reference", title = "Usual", width = 66, align = "RIGHT" },
+    { key = "discount", title = "Off", width = 38, align = "RIGHT" },
+    { key = "profit", title = "Profit", width = 66, align = "RIGHT" },
+    { key = "sold", title = "Sells/day", width = 58, align = "RIGHT" },
+}
+UI.Columns = COLUMNS
+
+-- Item quality colours, as the game uses them.
+local QUALITY = {
+    [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd", [4] = "a335ee", [5] = "ff8000",
+}
+
+local window, statusText, scanButton, scrollBar
+local modeButtons, headers = {}, {}
+local mode = "deals" -- "deals" lists scan results, "sell" the bags, "craft" crafting flips
 local rows = {}
 local offset = 0
+local sortKey, sortDown -- the column the deals are sorted by, if the player picked one
 
 local function percent(share)
     return math.floor(share * 100 + 0.5)
@@ -45,6 +65,8 @@ function UI.RowText(deal)
     end
     if deal.kind == "vendor" then
         text = text .. " [sell to a vendor]"
+    elseif deal.kind == "watch" then
+        text = text .. (" [on your watch list at %s]"):format(ns.FormatMoney(deal.target))
     elseif deal.variants and deal.variants > 1 then
         text = text .. " [comes in several versions, check the stats]"
     end
@@ -59,6 +81,85 @@ function UI.RowText(deal)
     end
     return text
 end
+
+local function itemName(itemID)
+    local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID)
+    return name or ("item " .. itemID)
+end
+
+local function soldText(sold)
+    if not sold then return "" end
+    return sold >= 10 and ("%d"):format(sold) or ("%.1f"):format(sold)
+end
+
+-- The text for each column of a deal's row, keyed like COLUMNS.
+function UI.Cells(deal)
+    local name = itemName(deal.itemID)
+    local quality
+    if C_Item and C_Item.GetItemQualityByID then
+        local ok, found = pcall(C_Item.GetItemQualityByID, deal.itemID)
+        if ok then quality = found end
+    end
+    if QUALITY[quality] then name = ("|cff%s%s|r"):format(QUALITY[quality], name) end
+    if deal.quantity and deal.quantity > 1 then name = name .. (" x%d"):format(deal.quantity) end
+    if deal.kind == "vendor" then
+        name = name .. " (vendor it)"
+    elseif deal.kind == "watch" then
+        name = name .. " (watched)"
+    elseif deal.variants and deal.variants > 1 then
+        name = name .. " (check stats)"
+    end
+    if deal.stage == "failed" and deal.note then
+        name = name .. " |cffff6060" .. deal.note .. "|r"
+    end
+    return {
+        name = name,
+        price = ns.ShortMoney(deal.unitPrice),
+        reference = ns.ShortMoney(deal.reference),
+        discount = ("%d%%"):format(percent(deal.discount)),
+        profit = "|cff40e040" .. ns.ShortMoney(deal.profit) .. "|r",
+        sold = deal.kind == "vendor" and "" or soldText(deal.sold),
+    }
+end
+
+-- What a row shows in place of its button while the game is answering.
+function UI.StageText(deal)
+    if deal.stage == "checking" then return "checking ..." end
+    if deal.stage == "quoting" then return "getting the price ..." end
+    if deal.stage == "sent" then return "buying ..." end
+    return ""
+end
+
+local function sortValue(deal, key)
+    if key == "name" then return itemName(deal.itemID):lower() end
+    if key == "price" then return deal.unitPrice end
+    return deal[key] or -1
+end
+
+-- Sorts the deals by a column. The first click puts the biggest numbers on
+-- top (names run A to Z); clicking the same column again turns it round.
+function UI.SortBy(key)
+    if sortKey == key then
+        sortDown = not sortDown
+    else
+        sortKey, sortDown = key, key ~= "name"
+    end
+    local down = sortDown
+    table.sort(ns.Scanner.Deals(), function(a, b)
+        local left, right = sortValue(a, key), sortValue(b, key)
+        if left ~= right then
+            if down then return left > right end
+            return left < right
+        end
+        if a.itemID ~= b.itemID then return a.itemID < b.itemID end
+        return (a.unitPrice or 0) < (b.unitPrice or 0)
+    end)
+    offset = 0
+    UI.Refresh()
+    return sortKey, sortDown
+end
+
+function UI.Sorted() return sortKey, sortDown end
 
 -- One click moves one deal one step. Returns what the step returned.
 function UI.Click(deal)
@@ -85,16 +186,18 @@ local function current()
             if not ok and problem then ns.Print(problem .. ".") end
             return ok, problem
         end
+    elseif mode == "craft" then
+        return UI.crafts or {}, ns.Crafting.RowText, ns.Crafting.ButtonLabel, function() end
     end
     return ns.Scanner.Deals(), UI.RowText, UI.ButtonLabel, UI.Click
 end
 
 function UI.Mode() return mode end
 
--- Switches between the deals list and the bags. Looking through the bags
--- only reads them.
+-- Switches between the deals list, the bags and the crafting flips. Looking
+-- through the bags only reads them; the crafting list is plain arithmetic.
 function UI.SetMode(wanted)
-    mode = wanted == "sell" and "sell" or "deals"
+    mode = (wanted == "sell" or wanted == "craft") and wanted or "deals"
     offset = 0
     if mode == "sell" then
         local found, problem = ns.Sell.Refresh()
@@ -102,8 +205,9 @@ function UI.SetMode(wanted)
             ns.Print(problem .. ".")
             mode = "deals"
         end
+    elseif mode == "craft" then
+        UI.crafts = ns.Crafting.List()
     end
-    if modeButton then modeButton:SetText(mode == "sell" and "Deals" or "Sell") end
     UI.Refresh()
     return mode
 end
@@ -114,6 +218,13 @@ function UI.StatusLine()
         local count = #ns.Sell.List()
         if count == 0 then return "Nothing in your bags has a known price." end
         return ("%d things in your bags you could post. One click posts one stack."):format(count)
+    elseif mode == "craft" then
+        if #ns.Crafting.Professions() == 0 then return "No recipe list yet. Update the addon." end
+        if ns.Crafting.TrackedCount() == 0 then
+            return "Pick your professions in the settings menu (minimap button)."
+        end
+        return ("%d recipes worth crafting from auction house materials. Prices %s old."):format(
+            #(UI.crafts or {}), ns.Data.AgeText())
     end
     if scanner.IsScanning() then
         return ("Scanning, page %d ..."):format(scanner.Pages())
@@ -153,23 +264,60 @@ local function makeButton(parent, width)
     return button
 end
 
+UI.MakeFrame, UI.MakeButton = make, makeButton
+
+-- Where the window was last dragged to, kept between sessions.
+local function savePosition()
+    local point, _, relativePoint, x, y = window:GetPoint()
+    if not point then return end
+    MagpieDB = MagpieDB or {}
+    MagpieDB.window = { point = point, relativePoint = relativePoint, x = x, y = y }
+end
+
+local function restorePosition()
+    local saved = MagpieDB and MagpieDB.window
+    if type(saved) == "table" and saved.point and tonumber(saved.x) and tonumber(saved.y) then
+        window:ClearAllPoints()
+        window:SetPoint(saved.point, UIParent, saved.relativePoint or saved.point, saved.x, saved.y)
+        return true
+    end
+    window:SetPoint("CENTER", UIParent, "CENTER", 300, 0)
+    return false
+end
+UI.RestorePosition = function() if window then return restorePosition() end end
+
+local function showTooltip(row)
+    if not (row.deal and GameTooltip) then return end
+    pcall(function()
+        GameTooltip:SetOwner(row, "ANCHOR_CURSOR")
+        GameTooltip:SetHyperlink("item:" .. row.deal.itemID)
+        if mode == "deals" then
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine("Right-click to never see this item again.", 0.6, 0.6, 0.6)
+        elseif mode == "craft" then
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine("Materials: " .. ns.Crafting.MaterialsText(row.deal), 1, 1, 1, true)
+        end
+        GameTooltip:Show()
+    end)
+end
+
 local function build()
     local styled
     window, styled = make("Frame", UIParent, "BasicFrameTemplateWithInset")
-    window:SetSize(WIDTH, 70 + ROWS * ROW_HEIGHT)
-    window:SetPoint("CENTER", UIParent, "CENTER", 300, 0)
+    window:SetSize(WIDTH, 92 + ROWS * ROW_HEIGHT)
+    restorePosition()
     window:SetFrameStrata("HIGH")
     window:SetMovable(true)
     window:EnableMouse(true)
     window:RegisterForDrag("LeftButton")
     window:SetScript("OnDragStart", window.StartMoving)
-    window:SetScript("OnDragStop", window.StopMovingOrSizing)
-    window:EnableMouseWheel(true)
-    window:SetScript("OnMouseWheel", function(_, delta)
-        local last = math.max(0, #(current()) - ROWS)
-        offset = math.max(0, math.min(last, offset - delta))
-        UI.Refresh()
+    window:SetScript("OnDragStop", function()
+        window:StopMovingOrSizing()
+        savePosition()
     end)
+    window:EnableMouseWheel(true)
+    window:SetScript("OnMouseWheel", function(_, delta) UI.ScrollTo(offset - delta) end)
     if not styled then
         local shade = window:CreateTexture(nil, "BACKGROUND")
         shade:SetAllPoints()
@@ -180,36 +328,97 @@ local function build()
     title:SetPoint("TOP", window, "TOP", 0, -6)
     title:SetText("Magpie")
 
-    scanButton = makeButton(window, 80)
+    scanButton = makeButton(window, 70)
     scanButton:SetPoint("TOPLEFT", window, "TOPLEFT", 12, -30)
     scanButton:SetText("Scan")
     scanButton:SetScript("OnClick", function()
         ns.Buy.Reset()
         if mode ~= "deals" then UI.SetMode("deals") end
+        sortKey = nil
         local ok, problem = ns.Scanner.Start()
         if not ok then ns.Print(problem .. ".") end
     end)
 
-    modeButton = makeButton(window, 60)
-    modeButton:SetPoint("LEFT", scanButton, "RIGHT", 6, 0)
-    modeButton:SetText("Sell")
-    modeButton:SetScript("OnClick", function()
-        UI.SetMode(mode == "sell" and "deals" or "sell")
-    end)
+    local previous = scanButton
+    for _, tab in ipairs({ { "deals", "Deals" }, { "sell", "Sell" }, { "craft", "Craft" } }) do
+        local button = makeButton(window, 52)
+        button:SetPoint("LEFT", previous, "RIGHT", 4, 0)
+        button:SetText(tab[2])
+        button:SetScript("OnClick", function() UI.SetMode(tab[1]) end)
+        modeButtons[tab[1]] = button
+        previous = button
+    end
 
     statusText = window:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    statusText:SetPoint("LEFT", modeButton, "RIGHT", 10, 0)
+    statusText:SetPoint("LEFT", previous, "RIGHT", 10, 0)
     statusText:SetPoint("RIGHT", window, "RIGHT", -12, 0)
     statusText:SetJustifyH("LEFT")
+    if statusText.SetWordWrap then statusText:SetWordWrap(false) end
+
+    -- Column headings. Clicking one sorts the deals by it.
+    local x = 12 + ROW_HEIGHT + 2
+    for _, column in ipairs(COLUMNS) do
+        local header = CreateFrame("Button", nil, window)
+        header:SetSize(column.width, ROW_HEIGHT - 4)
+        header:SetPoint("TOPLEFT", window, "TOPLEFT", x, -54)
+        header.label = header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        header.label:SetAllPoints()
+        header.label:SetJustifyH(column.align)
+        header:SetScript("OnClick", function() UI.SortBy(column.key) end)
+        headers[column.key] = header
+        column.x = x
+        x = x + column.width + 6
+    end
+
+    -- The scroll bar beside the rows. Dragging it or turning the mouse
+    -- wheel moves the list.
+    scrollBar = CreateFrame("Slider", nil, window)
+    scrollBar:SetOrientation("VERTICAL")
+    scrollBar:SetSize(SCROLL_WIDTH, ROWS * ROW_HEIGHT)
+    scrollBar:SetPoint("TOPRIGHT", window, "TOPRIGHT", -12, -56 - ROW_HEIGHT)
+    scrollBar:SetMinMaxValues(0, 0)
+    scrollBar:SetValueStep(1)
+    if scrollBar.SetObeyStepOnDrag then scrollBar:SetObeyStepOnDrag(true) end
+    local track = scrollBar:CreateTexture(nil, "BACKGROUND")
+    track:SetAllPoints()
+    track:SetColorTexture(0, 0, 0, 0.5)
+    local thumb = scrollBar:CreateTexture(nil, "OVERLAY")
+    thumb:SetColorTexture(0.85, 0.7, 0.3, 0.9)
+    thumb:SetSize(SCROLL_WIDTH, 36)
+    scrollBar:SetThumbTexture(thumb)
+    scrollBar:SetScript("OnValueChanged", function(_, value)
+        local wanted = math.floor((tonumber(value) or 0) + 0.5)
+        if wanted ~= offset then UI.ScrollTo(wanted) end
+    end)
 
     for index = 1, ROWS do
         local row = CreateFrame("Frame", nil, window)
-        row:SetSize(WIDTH - 24, ROW_HEIGHT)
-        row:SetPoint("TOPLEFT", window, "TOPLEFT", 12, -34 - index * ROW_HEIGHT)
-        row.button = makeButton(row, 130)
+        row:SetSize(WIDTH - 24 - SCROLL_WIDTH - 6, ROW_HEIGHT)
+        row:SetPoint("TOPLEFT", window, "TOPLEFT", 12, -56 - index * ROW_HEIGHT)
+        if index % 2 == 0 then
+            local stripe = row:CreateTexture(nil, "BACKGROUND")
+            stripe:SetAllPoints()
+            stripe:SetColorTexture(1, 1, 1, 0.04)
+        end
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(ROW_HEIGHT - 4, ROW_HEIGHT - 4)
+        row.icon:SetPoint("LEFT", row, "LEFT", 0, 0)
+        row.button = makeButton(row, BUTTON_WIDTH)
         row.button:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+        row.state = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        row.state:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+        row.cells = {}
+        for _, column in ipairs(COLUMNS) do
+            local cell = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            cell:SetPoint("LEFT", row, "LEFT", column.x - 12, 0)
+            cell:SetWidth(column.width)
+            cell:SetJustifyH(column.align)
+            if cell.SetWordWrap then cell:SetWordWrap(false) end
+            row.cells[column.key] = cell
+        end
+        -- The bags and the crafting list use one line of text instead.
         row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        row.text:SetPoint("LEFT", row, "LEFT", 0, 0)
+        row.text:SetPoint("LEFT", row.icon, "RIGHT", 4, 0)
         row.text:SetPoint("RIGHT", row.button, "LEFT", -6, 0)
         row.text:SetJustifyH("LEFT")
         if row.text.SetWordWrap then row.text:SetWordWrap(false) end
@@ -220,15 +429,13 @@ local function build()
             end
         end)
         row:EnableMouse(true)
-        row:SetScript("OnEnter", function()
-            if row.deal and GameTooltip then
-                pcall(function()
-                    GameTooltip:SetOwner(row, "ANCHOR_CURSOR")
-                    GameTooltip:SetHyperlink("item:" .. row.deal.itemID)
-                    GameTooltip:Show()
-                end)
+        -- Right-click a deal to stop seeing that item.
+        row:SetScript("OnMouseUp", function(_, pressed)
+            if pressed == "RightButton" and row.deal and mode == "deals" then
+                ns.Scanner.Skip(row.deal)
             end
         end)
+        row:SetScript("OnEnter", function() showTooltip(row) end)
         row:SetScript("OnLeave", function()
             if GameTooltip then GameTooltip:Hide() end
         end)
@@ -236,16 +443,67 @@ local function build()
     end
 end
 
+local function drawHeaders()
+    for _, column in ipairs(COLUMNS) do
+        local header = headers[column.key]
+        if header then
+            if mode == "deals" then
+                local mark = ""
+                if sortKey == column.key then mark = sortDown and " v" or " ^" end
+                header.label:SetText(column.title .. mark)
+                header:Show()
+            else
+                header:Hide()
+            end
+        end
+    end
+    for name, button in pairs(modeButtons) do
+        if button.SetEnabled then button:SetEnabled(name ~= mode) end
+    end
+end
+
+-- Moves the list so that entry `wanted + 1` is the first row shown.
+function UI.ScrollTo(wanted)
+    local last = math.max(0, #(current()) - ROWS)
+    offset = math.max(0, math.min(last, math.floor(tonumber(wanted) or 0)))
+    UI.Refresh()
+    return offset
+end
+
+function UI.Offset() return offset end
+
 function UI.Refresh()
     if not window or not window:IsShown() then return end
     statusText:SetText(UI.StatusLine())
+    drawHeaders()
     local entries, rowText, buttonLabel = current()
-    offset = math.max(0, math.min(offset, math.max(0, #entries - ROWS)))
+    local last = math.max(0, #entries - ROWS)
+    offset = math.max(0, math.min(offset, last))
+    if scrollBar then
+        scrollBar:SetMinMaxValues(0, last)
+        scrollBar:SetValue(offset)
+        if last > 0 then scrollBar:Show() else scrollBar:Hide() end
+    end
     for index, row in ipairs(rows) do
         local entry = entries[index + offset]
         row.deal = entry
         if entry then
-            row.text:SetText(rowText(entry))
+            local icon
+            if C_Item and C_Item.GetItemIconByID then
+                local ok, found = pcall(C_Item.GetItemIconByID, entry.itemID)
+                if ok then icon = found end
+            end
+            row.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+            if mode == "deals" then
+                local cells = UI.Cells(entry)
+                for key, cell in pairs(row.cells) do cell:SetText(cells[key]) end
+                row.text:SetText("")
+                row.state:SetText(UI.StageText(entry))
+            else
+                for _, cell in pairs(row.cells) do cell:SetText("") end
+                row.text:SetText(rowText(entry))
+                row.state:SetText("")
+            end
             local label = buttonLabel(entry)
             if label then
                 row.button:SetText(label)
@@ -296,6 +554,7 @@ ns.Scanner.OnChange(function(what)
     else
         if what == "scan" then
             offset = 0
+            sortKey = nil
             -- Names arrive from the server a moment after they are first asked for.
             if C_Timer and C_Timer.After then C_Timer.After(1.5, UI.Refresh) end
         end

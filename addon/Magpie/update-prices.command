@@ -10,7 +10,7 @@ NEW="$TMPD/magpie-release/addon/Magpie"
 rm -rf "$TMPD" && mkdir -p "$TMPD"
 if curl -fsSL -o "$TMPD/release.zip" "https://github.com/$REPO/archive/refs/heads/release.zip" 2>/dev/null &&
    unzip -q "$TMPD/release.zip" -d "$TMPD" 2>/dev/null && [ -f "$NEW/Magpie.toc" ]; then
-  for file in "$NEW"/*.lua "$NEW"/*.toc; do
+  for file in "$NEW"/*.lua "$NEW"/*.toc "$NEW"/*.tga; do
     [ "$(basename "$file")" = "AppData.lua" ] || cp -f "$file" .
   done
   echo "Addon files are up to date."

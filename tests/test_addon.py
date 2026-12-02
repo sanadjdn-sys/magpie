@@ -433,6 +433,208 @@ def test_selling(files):
     assert ns.UI.SetMode("deals") == "deals"
 
 
+def test_polish(files):
+    """Minimap button, settings menu, skip list, deal sound, tooltips,
+    columns and sorting, the remembered position, the watch list and crafting."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    g = lua.globals()
+    lua.execute("""
+        Minimap = CreateFrame("Frame")
+        sounds, flashes, hooks = 0, {}, {}
+        function PlaySound() sounds = sounds + 1 end
+        UIErrorsFrame = { AddMessage = function(_, text) flashes[#flashes + 1] = text end }
+        Enum.TooltipDataType = { Item = 0 }
+        TooltipDataProcessor = { AddTooltipPostCall = function(kind, fn) hooks[#hooks + 1] = fn end }
+        C_Item.GetItemQualityByID = function(id) if id == 2589 then return 2 end end
+        tip = { lines = {} }
+        function tip:AddDoubleLine(left, right) self.lines[#self.lines + 1] = left .. "=" .. right end
+    """)
+    lua.execute(f"""MagpieAppData = {{ version = 2, generated = clock, region = "eu", houses = {{
+        [114] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}",
+            sales = "2589,500;818,10;6000,20;2996,300;2570,40" }} }} }}""")
+    ns = load_addon(lua, files)
+    g.fire("ADDON_LOADED", "Magpie")
+    g.output()
+    settings = g.MagpieDB.settings
+
+    # The minimap button: left-click opens settings, right-click the window.
+    assert ns.MinimapButton.Update() is True
+    x, y = ns.MinimapButton.Offset(0)
+    assert round(x) == 80 and round(y) == 0
+    assert not ns.Settings.IsShown() and not ns.UI.IsShown()
+    ns.MinimapButton.Click("LeftButton")
+    assert ns.Settings.IsShown() and not ns.UI.IsShown()
+    ns.MinimapButton.Click("RightButton")
+    assert ns.UI.IsShown()
+    ns.MinimapButton.Click("LeftButton")
+    assert not ns.Settings.IsShown()
+    g.slash("settings")
+    assert ns.Settings.IsShown()
+
+    # The menu's buttons change the same settings as the chat command.
+    assert "discount is now 45%" in ns.Settings.Step("discount", 1)
+    assert abs(settings.maxPriceRatio - 0.55) < 1e-9
+    assert "profit is now 50s 00c" in ns.Settings.Step("profit", -1)
+    for _ in range(5):
+        ns.Settings.Step("profit", -1)
+    assert settings.minProfit == 0, "steps stop at the lowest allowed value"
+    assert ns.Settings.Flip("showMinimap") is False and ns.MinimapButton.Update() is False
+    assert ns.Settings.Flip("showMinimap") is True
+    ns.ResetOptions()
+    assert settings.maxPriceRatio == 0.6 and settings.minProfit == 10000
+
+    # Tooltips get Magpie's numbers, unless switched off.
+    assert ns.Tooltip.hooked and len(list(g.hooks.values())) == 1
+    lines = [tuple(line.values()) for line in ns.Tooltip.Lines(2589).values()]
+    assert lines == [("Magpie value", "10g 00s 00c"), ("Lowest listed", "4g 00s 00c"),
+                     ("Sells", "50.0 a day")], lines
+    assert len(list(ns.Tooltip.Lines(424242).values())) == 0
+    g.hooks[1](g.tip, lua.eval("{ id = 2589 }"))
+    assert list(g.tip.lines.values())[0] == "Magpie value=10g 00s 00c"
+    settings.tooltipPrices = False
+    g.hooks[1](g.tip, lua.eval("{ id = 2589 }"))
+    assert len(list(g.tip.lines.values())) == 3, "no lines are added when the setting is off"
+
+    # A scan that finds deals plays a sound and flashes a line, once.
+    g.fire("AUCTION_HOUSE_SHOW")
+    lua.execute("""ah.browse = {
+        { itemKey = { itemID = 2589, itemLevel = 1, itemSuffix = 0 }, minPrice = 40000, totalQuantity = 3 },
+        { itemKey = { itemID = 818, itemLevel = 1, itemSuffix = 0 }, minPrice = 60000, totalQuantity = 1 },
+        { itemKey = { itemID = 6000, itemLevel = 1, itemSuffix = 0 }, minPrice = 30000, totalQuantity = 1 },
+        { itemKey = { itemID = 1210, itemLevel = 1, itemSuffix = 0 }, minPrice = 90000, totalQuantity = 9 },
+    }""")
+
+    def scan():
+        g.slash("scan")
+        g.page(), g.page()
+        return [d.itemID for d in ns.Scanner.Deals().values()]
+
+    assert scan() == [818, 2589, 6000]
+    assert g.sounds == 1 and list(g.flashes.values()) == ["Magpie: 3 deals found"]
+    settings.dealSound = False
+    scan()
+    assert g.sounds == 1, "no sound when the setting is off"
+
+    # Columns, quality colour and click-to-sort.
+    cells = ns.UI.Cells(ns.Scanner.Deals()[2])
+    assert cells.name == "|cff1eff00Linen Cloth|r" and cells.price == "4g 00s"
+    assert cells.reference == "10g 00s" and cells.discount == "60%" and cells.sold == "50"
+    assert cells.profit == "|cff40e040" + "5g 50s" + "|r"
+    assert ns.ShortMoney(123456) == "12g 34s" and ns.ShortMoney(250) == "2s 50c" and ns.ShortMoney(7) == "7c"
+    order = lambda: [d.itemID for d in ns.Scanner.Deals().values()]
+    assert tuple(ns.UI.SortBy("price")) == ("price", True) and order() == [818, 2589, 6000]
+    assert tuple(ns.UI.SortBy("price")) == ("price", False) and order() == [6000, 2589, 818]
+    ns.UI.SortBy("sold")
+    assert order() == [2589, 6000, 818]
+    ns.UI.SortBy("name")
+    assert order() == [6000, 818, 2589], "A to Z: item 6000, item 818, Linen Cloth"
+    assert scan() == [818, 2589, 6000] and ns.UI.Sorted()[0] is None, "a new scan goes back to best first"
+
+    # Scrolling: the wheel and the scroll bar both move the list, within its ends.
+    assert ns.UI.ScrollTo(5) == 0, "three deals fit, so there is nothing to scroll"
+    lua.execute("""for i = 1, 20 do
+        ah.browse[#ah.browse + 1] = { itemKey = { itemID = 2589, itemLevel = 100 + i, itemSuffix = 0 },
+            minPrice = 40000 + i, totalQuantity = 1 }
+    end""")
+    g.slash("scan")
+    for _ in range(12):
+        g.page()
+    assert len(order()) == 23
+    assert ns.UI.ScrollTo(4) == 4 and ns.UI.ScrollTo(99) == 11 and ns.UI.ScrollTo(-3) == 0
+    lua.execute("for i = 1, 20 do table.remove(ah.browse) end")
+    assert scan() == [818, 2589, 6000] and ns.UI.Offset() == 0
+
+    # The window remembers where it was dragged to.
+    assert ns.UI.RestorePosition() is False
+    lua.execute('MagpieDB.window = { point = "TOPLEFT", relativePoint = "TOPLEFT", x = 40, y = -60 }')
+    assert ns.UI.RestorePosition() is True
+
+    # The skip list: right-click or /magpie skip hides an item for good.
+    g.output()
+    g.slash("skip 2")
+    assert "will not be flagged again" in g.output()
+    assert order() == [818, 6000] and ns.Scanner.SkippedCount() == 1
+    assert scan() == [818, 6000], "skipped items stay away on later scans"
+    g.slash("skip")
+    assert "1 items are skipped" in g.output()
+
+    # The watch list flags an item at the player's own price, skipped or not.
+    g.slash("watch 1210 9.5")
+    assert "watching" in g.output() and g.MagpieDB.watch[1210] == 95000
+    g.slash("watch 2589 4")
+    g.slash("watch nonsense")
+    assert "usage: /magpie watch" in g.output()
+    assert scan() == [1210, 2589, 818, 6000], "watched items come first, nearest their target last"
+    watched = ns.Scanner.Deals()[1]
+    assert watched.kind == "watch" and watched.target == 95000 and watched.profit == 95000 - 90000
+    assert "on your watch list at 9g 50s 00c" in ns.UI.RowText(watched)
+    assert "(watched)" in ns.UI.Cells(watched).name
+    # Checking it uses the target, not the usual discount rule.
+    lua.execute("ah.items[1210] = { { auctionID = 5, buyoutAmount = 94000, quantity = 1 } }")
+    assert ns.Buy.Check(watched) is True
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", watched.itemKey)
+    assert watched.stage == "ready" and watched.cost == 94000
+    lua.execute("ah.items[1210] = { { auctionID = 6, buyoutAmount = 96000, quantity = 1 } }")
+    watched.stage = "found"
+    ns.Buy.Check(watched)
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", watched.itemKey)
+    assert watched.stage == "failed", "over the target and not a normal deal either"
+    g.slash("watch")
+    assert "2 watched items" in g.output()
+    g.slash("unwatch 1210")
+    assert "no longer watching" in g.output()
+    g.slash("skip clear")
+    g.slash("watch clear")
+    assert scan() == [818, 2589, 6000]
+
+    # Crafting flips. 2996 and 2570 are not in the price file yet.
+    g.output()
+    assert len(list(ns.Crafting.Professions().values())) >= 8, "the shipped recipe list loads"
+    lua.execute("MagpieRecipes = nil")
+    g.slash("craft")
+    assert "no recipe list yet" in g.output()
+    assert ns.UI.SetMode("craft") == "craft" and "No recipe list yet" in ns.UI.StatusLine()
+    lua.execute("""MagpieRecipes = { version = 1, generated = clock, professions = {
+        { id = 197, name = "Tailoring", count = 3,
+          recipes = "2359,6000,1,2589:2;2360,818,2,6000:1,2320:1;2361,1210,1,5000:3" },
+        { id = 185, name = "Cooking", count = 1, recipes = "1535,2589,1,2447:10" },
+    } }""")
+    g.slash("craft")
+    assert "pick your professions" in g.output()
+    g.slash("craft tail on")
+    assert "Tailoring is now tracked" in g.output() and g.MagpieDB.professions[197] is True
+    crafts = list(ns.Crafting.List().values())
+    # 2360: one item 6000 at 3g 50s makes two of 818 (19g each after the cut).
+    # 2359: two cloth at 4g 50s make one 6000 (9g 50s): too thin. 2361: its material is not listed.
+    assert [c.recipe for c in crafts] == [2360], [c.recipe for c in crafts]
+    best = crafts[0]
+    assert best.cost == 35000 and best.income == 380000 and best.profit == 345000 and best.extras == 1
+    text = ns.Crafting.RowText(best)
+    assert "materials 3g 50s 00c, sells for 38g 00s 00c, profit 34g 50s 00c (makes 2)" in text
+    assert "plus 1 material not on the auction house [Tailoring]" in text, text
+    assert "1x" in ns.Crafting.MaterialsText(best) and "3g 50s 00c" in ns.Crafting.MaterialsText(best)
+    recipe = lambda text: lua.eval(text)
+    assert ns.Crafting.Evaluate(recipe(
+        "{ itemID = 818, amount = 1, reagents = { { itemID = 5000, count = 3 } } }"))[1] == "materials not listed"
+    assert ns.Crafting.Evaluate(recipe(
+        "{ itemID = 6000, amount = 1, reagents = { { itemID = 2589, count = 2 } } }"))[1] == "not enough profit"
+    assert ns.Crafting.Evaluate(recipe(
+        "{ itemID = 818, amount = 1, reagents = { { itemID = 2320, count = 2 } } }"))[1] == "materials not on the auction house"
+    assert ns.Crafting.Evaluate(recipe("{ itemID = 424242, amount = 1, reagents = {} }"))[1] == "no price history"
+    g.slash("craft")
+    text = g.output()
+    assert "1 recipes worth crafting" in text and "[item 818]" not in text and "item 818" in text, text
+    assert ns.UI.SetMode("craft") == "craft" and "1 recipes worth crafting" in ns.UI.StatusLine()
+    g.slash("craft cooking on")
+    assert ns.Crafting.TrackedCount() == 2
+    g.slash("craft tailoring off")
+    assert len(list(ns.Crafting.List().values())) == 1, "ten herbs at 6s make cloth worth 9g 50s"
+    g.slash("craft fishing on")
+    assert "no profession called fishing" in g.output()
+    assert ns.UI.SetMode("deals") == "deals"
+
+
 def main():
     files = toc_files()
     assert files[0] == "AppData.lua" and all((ADDON / f).exists() for f in files)
@@ -573,6 +775,7 @@ def main():
     test_scan_and_buy(files)
     test_versions_and_sales(files)
     test_selling(files)
+    test_polish(files)
     print("magpie addon: all checks passed")
 
 
