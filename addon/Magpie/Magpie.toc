@@ -1,0 +1,11 @@
+## Interface: 16001
+## Title: Magpie
+## Notes: Finds auctions listed well below their usual price. Buys nothing by itself.
+## Version: 0.1.0
+## SavedVariables: MagpieDB
+
+AppData.lua
+Core.lua
+Data.lua
+Deals.lua
+Commands.lua

@@ -1,0 +1,80 @@
+-- Decides whether a listing is a deal, and ranks deals.
+--
+-- This file only does arithmetic. It never talks to the auction house.
+
+local _, ns = ...
+
+local Deals = {}
+ns.Deals = Deals
+
+-- What one unit is expected to bring in after the auction house's share.
+function Deals.NetSale(marketValue, settings)
+    settings = settings or ns.settings
+    return math.floor(marketValue * (1 - settings.auctionCut)) - settings.depositPerUnit
+end
+
+-- Judges one listing.
+--   itemID      item being sold
+--   unitPrice   buyout per unit, in copper
+--   quantity    units in the listing (default 1)
+--   vendorPrice what a vendor pays per unit, if known
+-- Returns a deal table, or nil and a short reason.
+function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings)
+    settings = settings or ns.settings
+    quantity = quantity or 1
+    if not unitPrice or unitPrice <= 0 then return nil, "no buyout" end
+    local cost = unitPrice * quantity
+    if cost > settings.maxSpendPerItem then return nil, "over spend cap" end
+
+    -- Selling to a vendor for more than the listing costs needs no history
+    -- and carries no resale risk, so it is checked first.
+    if vendorPrice and vendorPrice > unitPrice then
+        local profit = (vendorPrice - unitPrice) * quantity
+        return {
+            kind = "vendor", itemID = itemID, unitPrice = unitPrice, quantity = quantity,
+            cost = cost, reference = vendorPrice, profit = profit,
+            discount = 1 - unitPrice / vendorPrice, days = 0, score = profit,
+        }
+    end
+
+    local record = ns.Data.Get(itemID)
+    if not record or record.marketValue <= 0 then return nil, "no price history" end
+    if record.days < settings.minDays then return nil, "not enough history" end
+
+    local ratio = unitPrice / record.marketValue
+    if ratio > settings.maxPriceRatio then return nil, "not cheap enough" end
+
+    local profit = (Deals.NetSale(record.marketValue, settings) - unitPrice) * quantity
+    if profit < settings.minProfit then return nil, "profit too small" end
+
+    -- Confidence grows with history and tops out at two weeks of data.
+    local confidence = math.min(1, record.days / 14)
+    return {
+        kind = "market", itemID = itemID, unitPrice = unitPrice, quantity = quantity,
+        cost = cost, reference = record.marketValue, profit = profit,
+        discount = 1 - ratio, days = record.days, score = profit * confidence,
+    }
+end
+
+function Deals.Sort(list)
+    table.sort(list, function(a, b)
+        if a.score ~= b.score then return a.score > b.score end
+        return a.itemID < b.itemID
+    end)
+    return list
+end
+
+-- Deals visible in the price file itself: items whose lowest listing in the
+-- latest cloud snapshot sits far below their market value. The snapshot can
+-- be an hour or more old, so these are leads to check, not live listings.
+function Deals.FromPriceFile(settings)
+    settings = settings or ns.settings
+    local found = {}
+    for itemID, record in pairs(ns.Data.All()) do
+        if record.min and record.min > 0 then
+            local deal = Deals.Evaluate(itemID, record.min, 1, nil, settings)
+            if deal then found[#found + 1] = deal end
+        end
+    end
+    return Deals.Sort(found)
+end
