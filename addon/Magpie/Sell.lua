@@ -9,7 +9,6 @@ local _, ns = ...
 local Sell = {}
 ns.Sell = Sell
 
-local DURATION = 2     -- the middle auction length
 local KEEP_CLOSE = 0.8 -- undercut the lowest listing only when it is this near the usual price
 
 local list = {}        -- candidates from the last look through the bags
@@ -47,7 +46,10 @@ function Sell.Suggest(record)
     local unit = step()
     local price = record.marketValue
     if record.min and record.min > 0 and record.min >= record.marketValue * KEEP_CLOSE then
-        price = record.min - unit
+        -- Undercut by the chosen share of the price, and by at least the
+        -- smallest step the game allows.
+        local share = (ns.settings and ns.settings.undercutPercent or 0) / 100
+        price = record.min - math.max(unit, math.floor(record.min * share))
     end
     price = math.floor(price / unit) * unit
     return math.max(unit, price)
@@ -73,7 +75,7 @@ function Sell.Refresh()
                         bag = bag, slot = slot, itemID = info.itemID, quantity = quantity,
                         price = price, value = record.marketValue, lowest = record.min,
                         exact = record.exact, sold = ns.Data.SoldPerDay(info.itemID),
-                        total = price * quantity, stage = "found",
+                        post = quantity, total = price * quantity, stage = "found",
                     }
                 end
             end
@@ -91,8 +93,10 @@ function Sell.List() return list end
 
 function Sell.RowText(entry)
     local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(entry.itemID)
-    local text = ("%s x%d  post at %s each (usual %s, lowest listed %s)"):format(
-        name or ("item " .. entry.itemID), entry.quantity, ns.FormatMoney(entry.price),
+    local amount = ("x%d"):format(entry.quantity)
+    if entry.post < entry.quantity then amount = ("%d of %d"):format(entry.post, entry.quantity) end
+    local text = ("%s %s  post at %s each (usual %s, lowest listed %s)"):format(
+        name or ("item " .. entry.itemID), amount, ns.FormatMoney(entry.price),
         ns.FormatMoney(entry.value),
         entry.lowest and entry.lowest > 0 and ns.FormatMoney(entry.lowest) or "none")
     if entry.sold then
@@ -119,6 +123,19 @@ end
 
 local function refresh()
     if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end
+end
+
+-- Changes how many of a stack will be posted, between one and all of it.
+function Sell.Adjust(entry, change)
+    if entry.stage ~= "found" and entry.stage ~= "failed" then return entry.post end
+    entry.post = math.max(1, math.min(entry.quantity, entry.post + change))
+    entry.total = entry.price * entry.post
+    refresh()
+    return entry.post
+end
+
+function Sell.SetAmount(entry, amount)
+    return Sell.Adjust(entry, math.floor(amount) - entry.post)
 end
 
 local function fail(entry, message)
@@ -155,19 +172,20 @@ function Sell.Post(entry, price)
     local unit = step()
     if price then
         entry.price = math.max(unit, math.floor(price / unit) * unit)
-        entry.total = entry.price * entry.quantity
+        entry.total = entry.price * entry.post
     end
+    local duration = ns.settings.postDuration or 2
 
     local okKind, kind = api("GetItemCommodityStatus", entry.itemID)
     local kinds = Enum and Enum.ItemCommodityStatus
     local commodity = okKind and kind == (kinds and kinds.Commodity or 2)
     local args, sent, needsConfirm
     if commodity then
-        args = { location, DURATION, entry.quantity, entry.price }
+        args = { location, duration, entry.post, entry.price }
         sent, needsConfirm = api("PostCommodity", unpack(args))
     else
         -- Item auctions are priced per auction; no starting bid, buyout only.
-        args = { location, DURATION, entry.quantity, nil, entry.price }
+        args = { location, duration, entry.post, nil, entry.price }
         sent, needsConfirm = api("PostItem", unpack(args, 1, 5))
     end
     if not sent then return fail(entry, "the game refused (" .. tostring(needsConfirm) .. ")") end
@@ -198,7 +216,7 @@ frame:SetScript("OnEvent", function(_, event)
             if event == "AUCTION_HOUSE_AUCTION_CREATED" then
                 entry.stage = "posted"
                 ns.Print(("posted %s x%d at %s each."):format(
-                    ns.ItemLabel(entry.itemID), entry.quantity, ns.FormatMoney(entry.price)))
+                    ns.ItemLabel(entry.itemID), entry.post, ns.FormatMoney(entry.price)))
             else
                 entry.stage, entry.note = "failed", "the game reported an error"
             end

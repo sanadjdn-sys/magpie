@@ -9,13 +9,13 @@ ns.UI = UI
 
 local ROWS = 12
 local ROW_HEIGHT = 22
-local WIDTH = 700
+local WIDTH = 800
 local SCROLL_WIDTH = 12
 local BUTTON_WIDTH = 120
 
 -- The columns of the deals list. `width` is in pixels.
 local COLUMNS = {
-    { key = "name", title = "Item", width = 204, align = "LEFT" },
+    { key = "name", title = "Item", width = 304, align = "LEFT" },
     { key = "price", title = "Price", width = 66, align = "RIGHT" },
     { key = "reference", title = "Usual", width = 66, align = "RIGHT" },
     { key = "discount", title = "Off", width = 38, align = "RIGHT" },
@@ -29,7 +29,7 @@ local QUALITY = {
     [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd", [4] = "a335ee", [5] = "ff8000",
 }
 
-local window, statusText, scanButton, scrollBar
+local window, statusText, scanButton, scrollBar, shopBar
 local modeButtons, headers = {}, {}
 local mode = "deals" -- "deals" lists scan results, "sell" the bags, "craft" crafting flips
 local rows = {}
@@ -187,7 +187,19 @@ local function current()
             return ok, problem
         end
     elseif mode == "craft" then
-        return UI.crafts or {}, ns.Crafting.RowText, ns.Crafting.ButtonLabel, function() end
+        return UI.crafts or {}, ns.Crafting.RowText, ns.Crafting.ButtonLabel, function(craft)
+            ns.Crafting.Shop(craft)
+            UI.SetMode("shop", true)
+            return true
+        end
+    elseif mode == "shop" then
+        return ns.Shop.Entries(), ns.Shop.RowText, UI.ButtonLabel, UI.Click
+    elseif mode == "auctions" then
+        return ns.Auctions.List(), ns.Auctions.RowText, ns.Auctions.ButtonLabel, function(entry)
+            local ok, problem = ns.Auctions.Cancel(entry)
+            if not ok and problem then ns.Print(problem .. ".") end
+            return ok, problem
+        end
     end
     return ns.Scanner.Deals(), UI.RowText, UI.ButtonLabel, UI.Click
 end
@@ -196,8 +208,11 @@ function UI.Mode() return mode end
 
 -- Switches between the deals list, the bags and the crafting flips. Looking
 -- through the bags only reads them; the crafting list is plain arithmetic.
-function UI.SetMode(wanted)
-    mode = (wanted == "sell" or wanted == "craft") and wanted or "deals"
+local MODES = { deals = true, sell = true, craft = true, shop = true, auctions = true }
+
+-- `keep` leaves the Shop tab showing what it already holds.
+function UI.SetMode(wanted, keep)
+    mode = MODES[wanted] and wanted or "deals"
     offset = 0
     if mode == "sell" then
         local found, problem = ns.Sell.Refresh()
@@ -207,6 +222,11 @@ function UI.SetMode(wanted)
         end
     elseif mode == "craft" then
         UI.crafts = ns.Crafting.List()
+    elseif mode == "shop" then
+        if not keep then ns.Shop.ShowList() end
+    elseif mode == "auctions" then
+        -- Opening the tab is the click that asks for the list.
+        if ns.Scanner.IsOpen() then ns.Auctions.Refresh() end
     end
     UI.Refresh()
     return mode
@@ -225,6 +245,10 @@ function UI.StatusLine()
         end
         return ("%d recipes worth crafting from auction house materials. Prices %s old."):format(
             #(UI.crafts or {}), ns.Data.AgeText())
+    elseif mode == "shop" then
+        return ns.Shop.StatusLine()
+    elseif mode == "auctions" then
+        return ns.Auctions.StatusLine()
     end
     if scanner.IsScanning() then
         return ("Scanning, page %d ..."):format(scanner.Pages())
@@ -267,9 +291,19 @@ local function showTooltip(row)
     pcall(function()
         GameTooltip:SetOwner(row, "ANCHOR_CURSOR")
         GameTooltip:SetHyperlink("item:" .. row.deal.itemID)
+        if mode ~= "deals" then
+            -- The row's full text, in case the window cut it short.
+            local _, rowText = current()
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine(rowText(row.deal), 1, 1, 1, true)
+        end
         if mode == "deals" then
             GameTooltip:AddLine(" ")
             GameTooltip:AddLine("Right-click to never see this item again.", 0.6, 0.6, 0.6)
+        elseif mode == "shop" then
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine(ns.Shop.View() == "search" and "Right-click to add this to your list."
+                or "Right-click to take this off your list.", 0.6, 0.6, 0.6)
         elseif mode == "craft" then
             GameTooltip:AddLine(" ")
             GameTooltip:AddLine("Materials: " .. ns.Crafting.MaterialsText(row.deal), 1, 1, 1, true)
@@ -280,7 +314,7 @@ end
 
 local function build()
     local Skin = ns.Skin
-    window = Skin.Window(WIDTH, 92 + ROWS * ROW_HEIGHT, "Magpie", savePosition)
+    window = Skin.Window(WIDTH, 110 + ROWS * ROW_HEIGHT, "Magpie", savePosition)
     restorePosition()
     window:SetFrameStrata("HIGH")
     window:EnableMouseWheel(true)
@@ -299,8 +333,9 @@ local function build()
     end)
 
     local previous = scanButton
-    for _, tab in ipairs({ { "deals", "Deals" }, { "sell", "Sell" }, { "craft", "Craft" } }) do
-        local button = Skin.Button(window, 52)
+    for _, tab in ipairs({ { "deals", "Deals" }, { "shop", "Shop" }, { "sell", "Sell" },
+        { "auctions", "Auctions" }, { "craft", "Craft" } }) do
+        local button = Skin.Button(window, 66)
         button:SetPoint("LEFT", previous, "RIGHT", 4, 0)
         button:SetText(tab[2])
         button:SetScript("OnClick", function() UI.SetMode(tab[1]) end)
@@ -309,10 +344,41 @@ local function build()
     end
 
     statusText = Skin.Text(window, 12, "muted")
-    statusText:SetPoint("LEFT", previous, "RIGHT", 10, 0)
-    statusText:SetPoint("RIGHT", window, "RIGHT", -12, 0)
+    statusText:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 12, 8)
+    statusText:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT", -12, 8)
     statusText:SetJustifyH("LEFT")
     if statusText.SetWordWrap then statusText:SetWordWrap(false) end
+
+    -- The Shop tab's search box, list button and back button sit where
+    -- the column headings are on the Deals tab.
+    local box = CreateFrame("EditBox", nil, window)
+    box:SetSize(200, ROW_HEIGHT - 4)
+    box:SetPoint("TOPLEFT", window, "TOPLEFT", 14, -56)
+    box:SetAutoFocus(false)
+    pcall(box.SetFontObject, box, "GameFontHighlightSmall")
+    if box.SetTextInsets then box:SetTextInsets(4, 4, 0, 0) end
+    local boxFill = box:CreateTexture(nil, "BACKGROUND")
+    boxFill:SetAllPoints()
+    boxFill:SetColorTexture(0.04, 0.05, 0.06, 1)
+    Skin.Border(box)
+    local function search()
+        local ok, problem = ns.Shop.Search(box:GetText())
+        if not ok then ns.Print(problem .. ".") end
+        box:ClearFocus()
+    end
+    box:SetScript("OnEnterPressed", search)
+    box:SetScript("OnEscapePressed", function() box:ClearFocus() end)
+    local find = Skin.Button(window, 60, ROW_HEIGHT - 4)
+    find:SetPoint("LEFT", box, "RIGHT", 6, 0)
+    find:SetText("Search")
+    find:SetScript("OnClick", search)
+    local listButton = Skin.Button(window, 200, ROW_HEIGHT - 4)
+    listButton:SetPoint("LEFT", find, "RIGHT", 6, 0)
+    listButton:SetScript("OnClick", function()
+        -- From search results it goes back to the list; from the list, on to the next one.
+        if ns.Shop.View() == "search" then ns.Shop.ShowList() else ns.Shop.Next() end
+    end)
+    shopBar = { box = box, find = find, list = listButton }
 
     -- Column headings. Clicking one sorts the deals by it.
     local x = 12 + ROW_HEIGHT + 2
@@ -365,6 +431,21 @@ local function build()
         if row.icon.SetTexCoord then row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
         row.button = Skin.Button(row, BUTTON_WIDTH, ROW_HEIGHT - 4)
         row.button:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+        -- On the Sell tab: fewer or more of the stack. Shift moves five at a time.
+        row.more = Skin.Button(row, 18, ROW_HEIGHT - 4)
+        row.more:SetPoint("RIGHT", row.button, "LEFT", -4, 0)
+        row.more:SetText("+")
+        row.less = Skin.Button(row, 18, ROW_HEIGHT - 4)
+        row.less:SetPoint("RIGHT", row.more, "LEFT", -2, 0)
+        row.less:SetText("-")
+        local function amount(direction)
+            if row.deal and mode == "sell" then
+                local many = IsShiftKeyDown and IsShiftKeyDown() and 5 or 1
+                ns.Sell.Adjust(row.deal, direction * many)
+            end
+        end
+        row.more:SetScript("OnClick", function() amount(1) end)
+        row.less:SetScript("OnClick", function() amount(-1) end)
         row.state = Skin.Text(row, 11, "muted")
         row.state:SetPoint("RIGHT", row, "RIGHT", -4, 0)
         row.cells = {}
@@ -379,7 +460,7 @@ local function build()
         -- The bags and the crafting list use one line of text instead.
         row.text = Skin.Text(row, 12)
         row.text:SetPoint("LEFT", row.icon, "RIGHT", 4, 0)
-        row.text:SetPoint("RIGHT", row.button, "LEFT", -6, 0)
+        row.text:SetPoint("RIGHT", row.less, "LEFT", -6, 0)
         row.text:SetJustifyH("LEFT")
         if row.text.SetWordWrap then row.text:SetWordWrap(false) end
         row.button:SetScript("OnClick", function()
@@ -391,8 +472,11 @@ local function build()
         row:EnableMouse(true)
         -- Right-click a deal to stop seeing that item.
         row:SetScript("OnMouseUp", function(_, pressed)
-            if pressed == "RightButton" and row.deal and mode == "deals" then
+            if pressed ~= "RightButton" or not row.deal then return end
+            if mode == "deals" then
                 ns.Scanner.Skip(row.deal)
+            elseif mode == "shop" then
+                ns.Shop.RightClick(row.deal)
             end
         end)
         row:SetScript("OnEnter", function() showTooltip(row) end)
@@ -416,6 +500,13 @@ local function drawHeaders()
                 header:Hide()
             end
         end
+    end
+    if shopBar then
+        for _, part in pairs(shopBar) do
+            if mode == "shop" then part:Show() else part:Hide() end
+        end
+        shopBar.list:SetText(ns.Shop.View() == "search" and ("Back to list: " .. ns.Shop.Active())
+            or ("List: " .. ns.Shop.Active() .. " (next)"))
     end
     for name, button in pairs(modeButtons) do
         button:SetActive(name == mode)
@@ -464,10 +555,20 @@ function UI.Refresh()
                 row.text:SetText(rowText(entry))
                 row.state:SetText("")
             end
+            local stack = mode == "sell" and entry.quantity > 1
+                and (entry.stage == "found" or entry.stage == "failed")
+            if stack then
+                row.less:Show()
+                row.more:Show()
+            else
+                row.less:Hide()
+                row.more:Hide()
+            end
             local label = buttonLabel(entry)
             if label then
                 row.button:SetText(label)
-                row.button:SetPrimary(entry.stage == "ready" or entry.stage == "confirm")
+                row.button:SetPrimary(mode ~= "auctions" and mode ~= "craft"
+                    and (entry.stage == "ready" or entry.stage == "confirm"))
                 row.button:Show()
             else
                 row.button:Hide()

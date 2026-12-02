@@ -58,14 +58,80 @@ function Ledger.Recent(count)
     return recent
 end
 
+local function sales()
+    MagpieDB = MagpieDB or {}
+    MagpieDB.sales = MagpieDB.sales or {}
+    return MagpieDB.sales
+end
+
+-- What the most recent purchase of an item cost per unit, if Magpie bought it.
+local function unitCost(itemID)
+    local list = entries()
+    for index = #list, 1, -1 do
+        local entry = list[index]
+        if entry.itemID == itemID and entry.quantity > 0 then return entry.cost / entry.quantity end
+    end
+    return nil
+end
+
+-- Called when one of the player's auctions is seen as sold. `gross` is the
+-- sale price before the auction house's cut. Each auction is recorded once.
+function Ledger.Sold(auctionID, itemID, quantity, gross)
+    local list = sales()
+    for index = #list, 1, -1 do
+        if list[index].id == auctionID then return false end
+    end
+    local paid = unitCost(itemID)
+    list[#list + 1] = {
+        t = time(), id = auctionID, itemID = itemID, quantity = quantity or 1,
+        net = math.floor(gross * (1 - ns.settings.auctionCut)),
+        cost = paid and math.floor(paid * (quantity or 1) + 0.5) or nil,
+    }
+    while #list > MAX_ENTRIES do table.remove(list, 1) end
+    return true
+end
+
+-- Totals for sales seen in the last `seconds` (all of them when nil).
+-- `profit` counts only the sales of things bought through Magpie.
+function Ledger.SalesSummary(seconds)
+    local since = seconds and (time() - seconds) or 0
+    local summary = { sales = 0, income = 0, flips = 0, profit = 0 }
+    for _, entry in ipairs(sales()) do
+        if entry.t >= since then
+            summary.sales = summary.sales + 1
+            summary.income = summary.income + entry.net
+            if entry.cost then
+                summary.flips = summary.flips + 1
+                summary.profit = summary.profit + entry.net - entry.cost
+            end
+        end
+    end
+    return summary
+end
+
 function Ledger.Clear()
     MagpieDB.ledger = {}
+    MagpieDB.sales = {}
+end
+
+local function printSales()
+    if Ledger.SalesSummary().sales == 0 then
+        print("  no sales recorded yet. Sales are noted when you open the Auctions tab.")
+        return
+    end
+    print("  sales seen on the Auctions tab (income is after the auction house's cut):")
+    for _, row in ipairs({ { "today", 86400 }, { "7 days", 604800 }, { "all", nil } }) do
+        local s = Ledger.SalesSummary(row[2])
+        print(("  %s: %d sold, income %s, real profit %s on %d bought through Magpie"):format(
+            row[1], s.sales, ns.FormatMoney(s.income), ns.FormatMoney(s.profit), s.flips))
+    end
 end
 
 function Ledger.Print()
     local all = Ledger.Summary()
     if all.purchases == 0 then
         ns.Print("nothing bought through Magpie yet.")
+        printSales()
         return
     end
     ns.Print("purchases made through Magpie (profit is what to expect if each sells at its usual price):")
@@ -79,4 +145,5 @@ function Ledger.Print()
             ns.ItemLabel(entry.itemID), entry.quantity, ns.FormatMoney(entry.cost),
             ns.FormatMoney(entry.value)))
     end
+    printSales()
 end

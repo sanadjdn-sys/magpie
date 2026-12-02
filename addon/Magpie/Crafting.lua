@@ -156,9 +156,19 @@ function Crafting.MaterialsText(craft)
     return table.concat(parts, ", ")
 end
 
--- Crafts have no button: buying materials and crafting stay with the player.
 function Crafting.ButtonLabel()
-    return nil
+    return "Shop materials"
+end
+
+-- From a click: puts this recipe's materials on a shopping list and shows
+-- it. Buying them is then one Check and one Buy click per material.
+function Crafting.Shop(craft)
+    local items = {}
+    for _, reagent in ipairs(craft.reagents) do
+        items[#items + 1] = { itemID = reagent.itemID, want = reagent.count }
+    end
+    ns.Shop.Replace("Crafting", items)
+    return true
 end
 
 -- The settings menu lists one on/off row per profession.

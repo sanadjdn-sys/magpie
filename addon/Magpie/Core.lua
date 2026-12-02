@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.5.0"
+ns.version = "0.6.0"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -25,6 +25,8 @@ ns.defaults = {
     tooltipPrices = true,    -- show Magpie's value on item tooltips
     showMinimap = true,      -- show the minimap button
     minimapAngle = 215,      -- where the button sits around the minimap, in degrees
+    postDuration = 2,        -- auction length when posting: 1 = 12 h, 2 = 24 h, 3 = 48 h
+    undercutPercent = 0,     -- undercut the lowest listing by this share (0 = the smallest step)
 }
 
 -- Number settings the player can change. `low`, `high` and `step` are in
@@ -61,6 +63,18 @@ ns.Options = {
       store = function(v) return math.floor(v) end,
       read = function(v) return v end,
       show = function(v) return tostring(v) end },
+    { name = "length", key = "postDuration", low = 1, high = 3, step = 1,
+      label = "Auction length when posting",
+      help = "how long your auctions run: 1 is 12 hours, 2 is 24 hours, 3 is 48 hours",
+      store = function(v) return math.floor(v) end,
+      read = function(v) return v end,
+      show = function(v) return ({ "12 hours", "24 hours", "48 hours" })[v] or tostring(v) end },
+    { name = "undercut", key = "undercutPercent", low = 0, high = 50, step = 1,
+      label = "Undercut the lowest by",
+      help = "percent to undercut the lowest listing by when posting (0 means by the smallest coin)",
+      store = function(v) return math.floor(v) end,
+      read = function(v) return v end,
+      show = function(v) return v == 0 and "smallest coin" or ("%d%%"):format(v) end },
 }
 
 -- On/off settings, in the order the settings menu lists them.

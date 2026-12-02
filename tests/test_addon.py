@@ -88,6 +88,11 @@ C_AuctionHouse.SupportsCopperValues = function() return copperOK end
 C_AuctionHouse.PostItem = function(...) note("PostItem", ...) end
 C_AuctionHouse.PostCommodity = function(...) note("PostCommodity", ...); return true end
 C_AuctionHouse.ConfirmPostCommodity = function(...) note("ConfirmPostCommodity", ...) end
+ah.owned = {}
+C_AuctionHouse.QueryOwnedAuctions = function(sorts) note("QueryOwnedAuctions", sorts) end
+C_AuctionHouse.GetNumOwnedAuctions = function() return #ah.owned end
+C_AuctionHouse.GetOwnedAuctionInfo = function(i) return ah.owned[i] end
+C_AuctionHouse.CancelAuction = function(id) note("CancelAuction", id) end
 function page(event)
     ah.served = math.min(#ah.browse, ah.served + 2)
     fire(event or "AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
@@ -641,6 +646,176 @@ def test_polish(files):
     assert ns.UI.SetMode("deals") == "deals"
 
 
+def test_shop_and_auctions(files):
+    """Shopping lists and search, crafting shopping, my auctions, sales
+    tracking and the posting options."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    g = lua.globals()
+    lua.execute(f"""MagpieAppData = {{ version = 2, generated = clock, region = "eu", houses = {{
+        [114] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}" }} }} }}""")
+    ns = load_addon(lua, files)
+    g.fire("ADDON_LOADED", "Magpie")
+    g.output()
+    count = lambda name: len(list(g.calls(name).values()))
+    rows = lambda: list(ns.Shop.Entries().values())
+
+    # Building a list from chat.
+    g.slash("list add 2447 20 0.06")
+    assert "20 wanted at 6s 00c or less" in g.output()
+    g.slash("list add |cffffffff|Hitem:1210::::|h[Some Thing]|h|r")
+    g.slash("list add 4306 2")
+    g.slash("list")
+    text = g.output()
+    assert "Using Shopping" in text and "x20 at 6s 00c or less" in text and "x2" in text, text
+    assert [(i.itemID, i.want, i.max) for i in ns.Shop.Items().values()] == [
+        (1210, 1, None), (2447, 20, 600), (4306, 2, None)]
+    g.slash("list remove 4306")
+    assert "removed" in g.output()
+
+    ns.UI.Show()
+    assert ns.UI.SetMode("shop") == "shop" and "List Shopping: 2 items" in ns.UI.StatusLine()
+    gear, herb = rows()
+    assert gear.itemID == 1210 and herb.kind == "shop" and herb.want == 20 and herb.target == 600
+    assert "want 20 at 6s 00c or less, lowest listed 5s 00c, usual 20s 00c" in ns.Shop.RowText(herb)
+    assert ns.UI.ButtonLabel(herb) == "Check"
+    assert ns.UI.Click(herb)[1] == "open the auction house first"
+    g.fire("AUCTION_HOUSE_SHOW")
+
+    # Stackable goods: only units at or under the player's price, up to the amount wanted.
+    lua.execute("""ah.commodities[2447] = {
+        { unitPrice = 500, quantity = 8 }, { unitPrice = 600, quantity = 5 },
+        { unitPrice = 700, quantity = 100 } }""")
+    assert ns.UI.Click(herb) is True and herb.stage == "checking"
+    g.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2447)
+    assert herb.stage == "ready" and herb.quantity == 13 and herb.cost == 8 * 500 + 5 * 600
+    assert "only 13 of 20 at your price" in ns.Shop.RowText(herb)
+    assert ns.UI.ButtonLabel(herb) == "Buy 70s 00c"
+    ns.UI.Click(herb)
+    g.fire("COMMODITY_PRICE_UPDATED", 538, 7000)
+    assert herb.stage == "confirm" and count("ConfirmCommoditiesPurchase") == 0
+    ns.UI.Click(herb)
+    g.fire("COMMODITY_PURCHASE_SUCCEEDED")
+    assert g.MagpieDB.lists.Shopping[2447].want == 7, "the list counts down what is still wanted"
+    assert g.MagpieDB.ledger is None or len(list(g.MagpieDB.ledger.values())) == 0, "shopping stays out of the profit log"
+
+    # A single item: the cheapest listing, with no price limit set.
+    gear = rows()[0]
+    lua.execute("""ah.items[1210] = { { auctionID = 9, buyoutAmount = 93000, quantity = 1 },
+        { auctionID = 8, buyoutAmount = 91000, quantity = 1 } }""")
+    ns.UI.Click(gear)
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", lua.eval("{ itemID = 1210, itemLevel = 37, itemSuffix = 4 }"))
+    assert gear.stage == "ready" and gear.cost == 91000 and gear.auctionID == 8
+    ns.UI.Click(gear)
+    assert list(g.calls("PlaceBid").values())[0].args[1] == 8
+    g.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 8)
+    assert [r.itemID for r in rows()] == [2447], "a bought item comes off the list"
+
+    # Over the player's price: nothing to buy.
+    lua.execute("ah.commodities[2447] = { { unitPrice = 900, quantity = 50 } }")
+    herb = rows()[0]
+    ns.UI.Click(herb)
+    g.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2447)
+    assert herb.stage == "failed" and herb.note == "none at your price"
+
+    # Search by name, then right-click a result onto the list.
+    g.output()
+    assert ns.Shop.Search("  ")[1] == "type part of an item's name first"
+    lua.execute("""ah.browse = {
+        { itemKey = { itemID = 818, itemLevel = 20, itemSuffix = 0 }, minPrice = 150000, totalQuantity = 2 },
+        { itemKey = { itemID = 2589, itemLevel = 1, itemSuffix = 0 }, minPrice = 44000, totalQuantity = 70 },
+    }""")
+    g.slash("find linen")
+    sent = list(g.calls("SendBrowseQuery").values())[-1].args[1]
+    assert sent.searchString == "linen" and ns.Shop.Searching() == "linen"
+    assert 'Searching for "linen"' in ns.UI.StatusLine()
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert ns.Shop.View() == "search" and [r.itemID for r in rows()] == [818, 2589]
+    assert not ns.Scanner.IsScanning() and len(list(ns.Scanner.Deals().values())) == 0, "a search is not a scan"
+    assert "lowest listed 4g 40s 00c (70 listed), usual 10g 00s 00c" in ns.Shop.RowText(rows()[1])
+    ns.Shop.RightClick(rows()[1])
+    assert "added to the list Shopping" in g.output()
+    ns.Shop.ShowList()
+    assert [r.itemID for r in rows()] == [2447, 2589]
+    ns.Shop.RightClick(rows()[0])
+    assert [r.itemID for r in rows()] == [2589]
+
+    # More than one list.
+    g.slash("list use Raid night")
+    assert ns.Shop.Active() == "Raid night" and len(rows()) == 0
+    assert ns.Shop.Next() == "Shopping" and ns.Shop.Next() == "Raid night"
+    g.slash("list delete Raid night")
+    assert ns.Shop.Active() == "Shopping" and list(ns.Shop.Lists().values()) == ["Shopping"]
+
+    # Crafting shopping: a recipe's materials become a shopping list.
+    lua.execute("""MagpieRecipes = { version = 1, generated = clock, professions = {
+        { id = 197, name = "Tailoring", count = 1, recipes = "2360,818,2,6000:3,2320:1" } } }""")
+    g.slash("craft tailoring on")
+    assert ns.UI.SetMode("craft") == "craft"
+    craft = ns.UI.crafts[1]
+    assert ns.Crafting.ButtonLabel(craft) == "Shop materials" and ns.Crafting.Shop(craft) is True
+    assert ns.Shop.Active() == "Crafting"
+    assert [(r.itemID, r.want) for r in rows()] == [(6000, 3)], "the vendor material has no auction price"
+    g.slash("list delete Crafting")
+
+    # My auctions: undercut ones first, sold ones recorded once, one cancel per click.
+    lua.execute("""ah.owned = {
+        { auctionID = 71, itemKey = { itemID = 2589 }, quantity = 10, buyoutAmount = 50000, status = 0, timeLeftSeconds = 40000 },
+        { auctionID = 72, itemKey = { itemID = 1210 }, quantity = 1, buyoutAmount = 90000, status = 0, timeLeftSeconds = 1800 },
+        { auctionID = 73, itemKey = { itemID = 818 }, quantity = 1, buyoutAmount = 200000, status = 1 },
+    }""")
+    lua.execute("MagpieDB.ledger = { { t = clock, itemID = 818, quantity = 1, cost = 60000, value = 200000, kind = 'market' } }")
+    assert ns.UI.SetMode("auctions") == "auctions" and count("QueryOwnedAuctions") == 1
+    assert "Asking the game" in ns.UI.StatusLine()
+    g.fire("OWNED_AUCTIONS_UPDATED")
+    mine = list(ns.Auctions.List().values())
+    assert [(m.auctionID, m.sold, m.undercut) for m in mine] == [(73, True, False), (71, False, True), (72, False, False)]
+    assert tuple(ns.Auctions.Counts()) == (3, 1, 1)
+    assert "3 auctions: 1 undercut, 1 sold" in ns.UI.StatusLine()
+    assert "sold for 20g 00s 00c each, the gold is in your mailbox" in ns.Auctions.RowText(mine[0])
+    text = ns.Auctions.RowText(mine[1])
+    assert "x10  yours 5g 00s 00c each, lowest listed 4g 00s 00c" in text and "(undercut)" in text and "11 h left" in text
+    assert "30 min left" in ns.Auctions.RowText(mine[2]) and "undercut" not in ns.Auctions.RowText(mine[2])
+    assert ns.Auctions.ButtonLabel(mine[0]) is None and ns.Auctions.ButtonLabel(mine[1]) == "Cancel"
+    assert count("CancelAuction") == 0, "listing the auctions cancels nothing"
+    assert ns.Auctions.Cancel(mine[0])[1] == "nothing to cancel"
+    assert ns.Auctions.Cancel(mine[1]) is True and count("CancelAuction") == 1
+    assert list(g.calls("CancelAuction").values())[0].args[1] == 71 and mine[1].stage == "cancelling"
+    g.output()
+    g.fire("AUCTION_CANCELED", 71)
+    assert "cancelled your auction" in g.output() and tuple(ns.Auctions.Counts()) == (2, 0, 1)
+
+    # Sales tracking: real income and profit, each sale counted once.
+    g.fire("OWNED_AUCTIONS_UPDATED")
+    sold = list(g.MagpieDB.sales.values())
+    assert len(sold) == 1 and sold[0].id == 73 and sold[0].net == 190000 and sold[0].cost == 60000
+    summary = ns.Ledger.SalesSummary()
+    assert (summary.sales, summary.income, summary.flips, summary.profit) == (1, 190000, 1, 130000)
+    assert ns.Ledger.Sold(74, 2589, 5, 50000) is True and ns.Ledger.SalesSummary().flips == 1
+    g.slash("log")
+    text = g.output()
+    assert "all: 2 sold, income 23g 75s 00c, real profit 13g 00s 00c on 1 bought through Magpie" in text, text
+
+    # Posting options: how many, how long, and the undercut.
+    lua.execute("bags[0] = { { itemID = 2447, stackCount = 20, isBound = false }, { itemID = 1210, stackCount = 1, isBound = false } }")
+    g.slash("set length 3")
+    assert "length is now 48 hours" in g.output()
+    g.slash("set undercut 10")
+    assert "undercut is now 10%" in g.output()
+    assert ns.Sell.Suggest(lua.eval("{ marketValue = 100000, min = 90000 }")) == 81000
+    assert ns.UI.SetMode("sell") == "sell"
+    herb = [e for e in ns.Sell.List().values() if e.itemID == 2447][0]
+    assert herb.post == 20 and ns.Sell.Adjust(herb, -5) == 15 and ns.Sell.Adjust(herb, -99) == 1
+    assert ns.Sell.Adjust(herb, 99) == 20 and ns.Sell.SetAmount(herb, 12) == 12
+    assert "12 of 20  post at" in ns.Sell.RowText(herb) and herb.total == herb.price * 12
+    assert ns.Sell.Post(herb) is True
+    posted = list(g.calls("PostCommodity").values())[-1].args
+    assert posted[2] == 3 and posted[3] == 12, "48 hours, twelve of the stack"
+    g.slash("set defaults")
+    assert g.MagpieDB.settings.postDuration == 2 and g.MagpieDB.settings.undercutPercent == 0
+    assert ns.UI.SetMode("deals") == "deals"
+
+
 def main():
     files = toc_files()
     assert files[0] == "AppData.lua" and all((ADDON / f).exists() for f in files)
@@ -782,6 +957,7 @@ def main():
     test_versions_and_sales(files)
     test_selling(files)
     test_polish(files)
+    test_shop_and_auctions(files)
     print("magpie addon: all checks passed")
 
 
