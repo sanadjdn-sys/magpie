@@ -57,6 +57,7 @@ end
 local function showStatus()
     ns.Print(("version %s. %d items from house %s, price data %s old."):format(
         ns.version, ns.Data.Count(), tostring(ns.Data.House()), ns.Data.AgeText()))
+    ns.Print("price data comes from Blizzard's Game Data API. Magpie is not affiliated with Blizzard.")
     local houses = ns.Data.Houses()
     if #houses > 1 then
         ns.Print("houses in the price file: " .. table.concat(houses, ", ")
