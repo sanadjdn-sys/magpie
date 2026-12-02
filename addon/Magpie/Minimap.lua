@@ -41,13 +41,9 @@ local function build()
 
     local icon = button:CreateTexture(nil, "BACKGROUND")
     icon:SetTexture("Interface\\AddOns\\Magpie\\icon")
-    icon:SetSize(20, 20)
-    icon:SetPoint("CENTER", button, "CENTER", 0, 1)
-
-    local border = button:CreateTexture(nil, "OVERLAY")
-    border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
-    border:SetSize(54, 54)
-    border:SetPoint("TOPLEFT", button, "TOPLEFT", 0, 0)
+    -- The badge has its own gold ring, so it needs no border from the game.
+    icon:SetSize(32, 32)
+    icon:SetPoint("CENTER", button, "CENTER", 0, 0)
 
     button:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
     button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
