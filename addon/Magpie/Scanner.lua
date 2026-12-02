@@ -83,20 +83,36 @@ function Scanner.Evaluate(results, settings)
         local key = row.itemKey
         if key and key.itemID and row.minPrice and row.minPrice > 0 then
             local vendor = vendorPrice(key.itemID)
-            local deal = ns.Deals.Evaluate(key.itemID, row.minPrice, 1, vendor, settings)
+            local deal = ns.Deals.Evaluate(key.itemID, row.minPrice, 1, vendor, settings,
+                key.itemSuffix)
             if not deal then deal = bulkDeal(row, vendor, settings) end
             if deal then
                 deal.itemKey = key
                 deal.listed = row.totalQuantity
-                -- The same item id listed at several item levels or suffixes
-                -- shares one average, so its value is less certain.
-                deal.variants = variants[key.itemID]
+                -- Several versions of one item id share an average unless
+                -- the price file knew this exact version.
+                deal.variants = deal.exact and 1 or variants[key.itemID]
                 deal.stage = "found"
                 deals[#deals + 1] = deal
             end
         end
     end
     return ns.Deals.Sort(deals)
+end
+
+-- How many of the scanned gear versions the price file knows exactly.
+-- A low share means versions are being judged by a shared average.
+function Scanner.VersionMatches(results)
+    local matched, versioned = 0, 0
+    for _, row in ipairs(results) do
+        local key = row.itemKey
+        if key and key.itemSuffix and key.itemSuffix ~= 0 then
+            versioned = versioned + 1
+            local record = ns.Data.Get(key.itemID, key.itemSuffix)
+            if record and record.exact then matched = matched + 1 end
+        end
+    end
+    return matched, versioned
 end
 
 local function finish(reason)
@@ -110,6 +126,10 @@ local function finish(reason)
         state.scannedAt = time()
         ns.Print(("scan finished: %d items in %.0f s, %d deals."):format(
             #results, now() - run.started, #state.deals))
+        local matched, versioned = Scanner.VersionMatches(results)
+        if versioned > 0 then
+            ns.Print(("%d of %d gear versions have their own price."):format(matched, versioned))
+        end
     else
         ns.Print("scan stopped: " .. tostring(reason) .. ".")
     end

@@ -76,6 +76,42 @@ def main():
     assert reduced == {1: [10, 50, 1000], 2: [100, 100, 4]}, reduced
     assert collector.median([5, 1, 9]) == 5 and collector.median([1, 3]) == 2
 
+    # Gear versions get their own entry next to the plain item id.
+    reduced = collector.reduce_snapshot([
+        {"item": {"id": 9, "bonus_lists": [501]}, "buyout": 100, "quantity": 1},
+        {"item": {"id": 9, "bonus_lists": [502]}, "buyout": 900, "quantity": 1},
+        {"item": {"id": 9, "bonus_lists": [1, 2]}, "buyout": 300, "quantity": 1},
+        {"item": {"id": 9, "modifiers": [{"type": 28, "value": 7}]}, "buyout": 500, "quantity": 1},
+    ])
+    assert reduced == {9: [100, 100, 4], "9:501": [100, 100, 1], "9:502": [900, 900, 1]}, reduced
+    market = {"9": (400, 3, 30), "9:501": (120, 3, 30), "9:502": (900, 2, 20), "10:7": (5, 1, 1)}
+    assert collector.encode_items(market, {}) == "9,400,3,0,0,0,30"
+    assert collector.encode_versions(market, {"9:501": [100, 100, 1]}) == (
+        "9:501,120,3,100,100,1,30;9:502,900,2,0,0,0,20;10:7,5,1,0,0,0,1")
+
+    # Sell speed: what left the auction house between two snapshots.
+    before = collector.index_rows([
+        {"id": 1, "item": {"id": 50}, "quantity": 1, "time_left": "VERY_LONG"},   # bought
+        {"id": 2, "item": {"id": 50}, "quantity": 1, "time_left": "SHORT"},       # may have expired
+        {"id": 3, "item": {"id": 50}, "quantity": 1, "time_left": "LONG"},        # still there
+        {"id": 4, "item": {"id": 60}, "quantity": 200, "time_left": "MEDIUM"},    # partly bought
+        {"id": 5, "item": {"id": 70}, "quantity": 5, "time_left": "LONG"},        # bought
+    ])
+    after = collector.index_rows([
+        {"id": 3, "item": {"id": 50}, "quantity": 1, "time_left": "LONG"},
+        {"id": 4, "item": {"id": 60}, "quantity": 150, "time_left": "SHORT"},
+        {"id": 6, "item": {"id": 50}, "quantity": 1, "time_left": "VERY_LONG"},   # new listing
+    ])
+    assert collector.count_sales(before, after, 3600) == {50: 1, 60: 50, 70: 5}
+    assert collector.count_sales(before, after, 5 * 3600) == {50: 1, 60: 50}, "LONG may have expired"
+    assert collector.count_sales(before, after, 13 * 3600) is None
+    sales = {"2026-12-02": {"hours": 16, "items": {"50": 2}}}
+    assert collector.sales_rates(sales) == {}, "too few hours to publish a rate"
+    sales["2026-12-03"] = {"hours": 8, "items": {"50": 4, "60": 1}}
+    rates = collector.sales_rates(sales)
+    assert rates == {"50": 6.0, "60": 1.0}, rates
+    assert collector.encode_sales(rates) == "50,60;60,10"
+
     with tempfile.TemporaryDirectory() as data:
         # Day 1: three snapshots, one of them a fat-finger low price.
         for hour, price in enumerate([1000, 1000, 10]):
@@ -84,6 +120,12 @@ def main():
         daily = collector.read_gz(os.path.join(data, "daily", "113.json.gz"), {})
         assert list(daily) == ["2026-12-02"]
         assert daily["2026-12-02"]["2589"] == [1000, 3, 2], daily["2026-12-02"]["2589"]
+
+        # Sales were compared across the two gaps; identical listings sell nothing.
+        sold = collector.read_gz(os.path.join(data, "sales", "113.json.gz"), {})
+        assert sold == {"2026-12-02": {"hours": 2.0, "items": {}}}, sold
+        seen = collector.read_gz(os.path.join(data, "seen", "113.json.gz"), {})
+        assert seen["stamp"] == BASE + 7200 and seen["rows"]["4"] == [2589, 1, 2]
 
         # Same snapshot again: nothing new is recorded.
         assert collector.collect(data, False) == 0
@@ -114,6 +156,7 @@ def main():
         assert items["2589"] == "2000,30,2000,2000,2,30"
         assert items["2447"] == "50,30,10,50,1000,30"
         assert house.count == len(items) == 3
+        assert house.versions == "" and house.sales == "", "nothing sold in the canned data"
         stale = app.houses[114]
         assert stale.snapshot == BASE + 35 * DAY, "failed house keeps its old data"
         assert "2589,2000,30,0,0,0,30" in stale["items"]

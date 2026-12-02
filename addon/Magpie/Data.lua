@@ -9,6 +9,8 @@ local Data = {}
 ns.Data = Data
 
 local items = {}   -- [itemID] = { marketValue, days, min, low, quantity, hours }
+local versions = {} -- ["itemID:bonus"] = "marketValue,days,min,low,quantity,hours", parsed when asked for
+local sales = {}    -- [itemID] = units sold per day
 local count = 0
 local house, snapshot
 
@@ -38,6 +40,23 @@ local function parse(encoded)
     return parsed, total
 end
 
+-- Gear versions are many, so each is kept as text until it is looked up.
+local function parseVersions(encoded)
+    local parsed = {}
+    for key, rest in encoded:gmatch("(%d+:%d+),([^;]+)") do
+        parsed[key] = rest
+    end
+    return parsed
+end
+
+local function parseSales(encoded)
+    local parsed = {}
+    for id, tenths in encoded:gmatch("(%d+),(%d+)") do
+        parsed[tonumber(id)] = tonumber(tenths) / 10
+    end
+    return parsed
+end
+
 -- Picks the house to use: the configured one, or the only one, or the one
 -- with the most items when several are present.
 local function chooseHouse(houses, wanted)
@@ -56,6 +75,7 @@ end
 function Data.Load(appData)
     appData = appData or MagpieAppData
     items, count, house, snapshot = {}, 0, nil, nil
+    versions, sales = {}, {}
     if type(appData) ~= "table" or type(appData.houses) ~= "table" then
         return false, "price file missing"
     end
@@ -67,13 +87,41 @@ function Data.Load(appData)
     local info = appData.houses[chosen]
     if type(info.items) ~= "string" then return false, "price file is malformed" end
     items, count = parse(info.items)
+    if type(info.versions) == "string" then versions = parseVersions(info.versions) end
+    if type(info.sales) == "string" then sales = parseSales(info.sales) end
     house, snapshot = chosen, tonumber(info.snapshot)
     if count == 0 then return false, "price file has no items" end
     return true
 end
 
-function Data.Get(itemID)
+-- The record for an item. With a version (the suffix of random-stat gear)
+-- the price of that exact version is returned when the price file has it,
+-- marked with exact = true.
+function Data.Get(itemID, version)
+    if version and version ~= 0 then
+        local text = versions[itemID .. ":" .. version]
+        if text then
+            local value, days, min, low, quantity, hours =
+                text:match("^(%d+),(%d+),(%d+),(%d+),(%d+),(%d+)$")
+            if value then
+                return {
+                    marketValue = tonumber(value), days = tonumber(days), min = tonumber(min),
+                    low = tonumber(low), quantity = tonumber(quantity), hours = tonumber(hours),
+                    exact = true,
+                }
+            end
+        end
+    end
     return items[itemID]
+end
+
+-- Units sold per day, or nil while the collector has not measured it yet.
+function Data.SoldPerDay(itemID)
+    return sales[itemID]
+end
+
+function Data.HasSales()
+    return next(sales) ~= nil
 end
 
 function Data.Count()

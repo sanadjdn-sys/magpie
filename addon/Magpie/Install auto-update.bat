@@ -19,9 +19,13 @@ rem A one-line launcher in your Startup folder covers the moment you sign in.
 > "%STARTUP%" echo @start "Magpie" /min "%~dp0Update prices.bat" task
 if not exist "%STARTUP%" echo Could not add the sign-in update. The hourly update still works.
 
+rem A desktop shortcut for updating on demand.
+powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Desktop')+'\Update Magpie.lnk');$s.TargetPath='%~dp0Update prices.bat';$s.WorkingDirectory='%~dp0';$s.Save()" >nul 2>nul
+
 echo.
 echo Done. Magpie and its prices now update at sign-in and every hour.
 echo Fetching the newest version and prices now...
 call "%~dp0Update prices.bat" quiet
+echo To update on demand, double-click "Update Magpie" on your desktop.
 echo To stop the updates, run "Remove auto-update.bat".
 pause
