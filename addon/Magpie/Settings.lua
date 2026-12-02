@@ -5,7 +5,7 @@ local _, ns = ...
 local Settings = {}
 ns.Settings = Settings
 
-local WIDTH, LINE = 400, 24
+local WIDTH, LINE = 400, 22
 local panel
 local refreshers = {}
 

@@ -590,6 +590,8 @@ def test_polish(files):
 
     # Crafting flips. 2996 and 2570 are not in the price file yet.
     g.output()
+    assert len(list(ns.Crafting.Professions().values())) >= 8, "the shipped recipe list loads"
+    lua.execute("MagpieRecipes = nil")
     g.slash("craft")
     assert "no recipe list yet" in g.output()
     assert ns.UI.SetMode("craft") == "craft" and "No recipe list yet" in ns.UI.StatusLine()
