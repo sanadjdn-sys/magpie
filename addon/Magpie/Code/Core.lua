@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.9.3"
+ns.version = "0.9.4"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -41,21 +41,21 @@ ns.Options = {
       store = function(v) return 1 - v / 100 end,
       read = function(v) return math.floor((1 - v) * 100 + 0.5) end,
       show = function(v) return ("%d%%"):format(math.floor((1 - v) * 100 + 0.5)) end },
-    { name = "profit", key = "minProfit", low = 0, high = 100000, step = 0.5,
+    { name = "profit", key = "minProfit", low = 0, high = 100000, step = 0.5, money = true,
       label = "Smallest profit",
-      help = "smallest profit worth flagging, in gold",
+      help = "smallest profit worth flagging, in gold (or like 50s, 1g 20s)",
       store = function(v) return math.floor(v * 10000 + 0.5) end,
       read = function(v) return v / 10000 end,
       show = function(v) return ns.FormatMoney(v) end },
-    { name = "spend", key = "maxSpendPerItem", low = 1, high = 1000000, step = 10,
+    { name = "spend", key = "maxSpendPerItem", low = 0.01, high = 1000000, step = 10, money = true,
       label = "Most to spend on one buy",
-      help = "most to spend on one purchase, in gold",
+      help = "most to spend on one purchase, in gold (or like 50s, 1g 20s)",
       store = function(v) return math.floor(v * 10000 + 0.5) end,
       read = function(v) return v / 10000 end,
       show = function(v) return ns.FormatMoney(v) end },
     { name = "sales", key = "minSalesPerDay", low = 0, high = 1000, step = 0.1,
       label = "Fewest sales a day",
-      help = "fewest sales a day worth flagging, once sell speed is known",
+      help = "leave out items that sell fewer than this many a day on your auction house, once sell speed is known",
       store = function(v) return math.floor(v * 10 + 0.5) / 10 end,
       read = function(v) return v end,
       show = function(v) return tostring(v) end },
@@ -89,7 +89,7 @@ function ns.SetOption(name, typed)
     for _, item in ipairs(ns.Options) do
         if item.name == name then
             if not typed or typed < item.low or typed > item.high then
-                return false, ("%s needs a number from %d to %d."):format(name, item.low, item.high)
+                return false, ("%s needs a number from %s to %d."):format(name, tostring(item.low), item.high)
             end
             ns.settings[item.key] = item.store(typed)
             return true, ("%s is now %s. Scan again to apply it."):format(
@@ -99,11 +99,55 @@ function ns.SetOption(name, typed)
     return false, "no setting called " .. tostring(name) .. "."
 end
 
+-- Reads an amount of money as typed: "1g 20s", "50s", "75c", or a plain
+-- number of gold such as "0.5". Returns copper, or nil if it makes no sense.
+function ns.ParseMoney(text)
+    text = tostring(text or ""):lower():gsub(",", ".")
+    local plain = tonumber((text:gsub("%s", "")))
+    if plain then
+        if plain < 0 then return nil end
+        return math.floor(plain * 10000 + 0.5)
+    end
+    local total, found = 0, false
+    local rest = text:gsub("([%d%.]+)%s*([gsc])%a*", function(amount, unit)
+        local number = tonumber(amount)
+        if number then
+            found = true
+            total = total + number * (unit == "g" and 10000 or unit == "s" and 100 or 1)
+        end
+        return ""
+    end)
+    if not found or rest:find("%S") then return nil end
+    return math.floor(total + 0.5)
+end
+
+-- Sets a setting from what was typed into its box in the settings menu:
+-- money as above, anything else by the first number in the text.
+function ns.TypeOption(name, text)
+    for _, item in ipairs(ns.Options) do
+        if item.name == name then
+            local typed
+            if item.money then
+                local copper = ns.ParseMoney(text)
+                typed = copper and copper / 10000
+            else
+                typed = tonumber((tostring(text or ""):match("%-?[%d%.]+")))
+            end
+            return ns.SetOption(name, typed)
+        end
+    end
+    return false, "no setting called " .. tostring(name) .. "."
+end
+
 -- Moves a number setting one step up or down, staying inside its range.
 function ns.StepOption(name, direction)
     for _, item in ipairs(ns.Options) do
         if item.name == name then
-            local typed = item.read(ns.settings[item.key]) + direction * item.step
+            local now = item.read(ns.settings[item.key])
+            -- Money moves in 10 silver steps at 1g and under.
+            local step = item.step
+            if item.money and (now < 1 or (now == 1 and direction < 0)) then step = 0.1 end
+            local typed = now + direction * step
             typed = math.max(item.low, math.min(item.high, typed))
             return ns.SetOption(name, typed)
         end
