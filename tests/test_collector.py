@@ -65,7 +65,8 @@ def fake_urlopen(request, timeout=None):
 def main():
     collector.urllib.request.urlopen = fake_urlopen
 
-    # Reducing: unit prices, the 15% low price, and bid-only rows skipped.
+    # Reducing: unit prices, the low price (the 15% point of the stock, and
+    # never above the average of the 5 cheapest listings), bid-only rows skipped.
     reduced = collector.reduce_snapshot([
         {"item": {"id": 1}, "unit_price": 10, "quantity": 10},
         {"item": {"id": 1}, "unit_price": 12, "quantity": 100},
@@ -73,7 +74,12 @@ def main():
         {"item": {"id": 2}, "buyout": 400, "quantity": 4},
         {"item": {"id": 3}, "bid": 5, "quantity": 1},
     ])
-    assert reduced == {1: [10, 50, 1000], 2: [100, 100, 4]}, reduced
+    assert reduced == {1: [10, 24, 1000], 2: [100, 100, 4]}, reduced
+    # Loads of dear listings do not lift it: only the 5 cheapest count.
+    many = [{"item": {"id": 5}, "buyout": p, "quantity": 1} for p in (70, 72, 74, 76, 78)]
+    many += [{"item": {"id": 5}, "buyout": 190, "quantity": 1}] * 60
+    assert collector.reduce_snapshot(many)[5] == [70, 74, 65]
+    assert collector.going_values(many)[5] == (72 + 74 + 76 + 78 + 190) // 5
     assert collector.median([5, 1, 9]) == 5 and collector.median([1, 3]) == 2
 
     # Gear versions get their own entry next to the plain item id.
@@ -89,8 +95,8 @@ def main():
     assert collector.encode_versions(market, {"9:501": [100, 100, 1]}) == (
         "9:501,120,3,100,100,1,30;9:502,900,2,0,0,0,20;10:7,5,1,0,0,0,1")
 
-    # The going price: the cheapest listing set aside, then the 15% point
-    # of the stock left. An item with one listing has none.
+    # The going price: the cheapest listing set aside, then the average of
+    # the 5 cheapest left. An item with one listing has none.
     going = collector.going_values([
         {"item": {"id": 1}, "unit_price": 50, "quantity": 1},
         {"item": {"id": 1}, "unit_price": 113, "quantity": 29},
@@ -100,8 +106,8 @@ def main():
         {"item": {"id": 3}, "buyout": 700, "quantity": 1},
         {"item": {"id": 3}, "buyout": 900, "quantity": 1},
     ])
-    assert going == {1: 113, 3: 700}, going
-    assert collector.encode_going(going) == "1,113;3,700"
+    assert going == {1: 141, 3: 800}, going
+    assert collector.encode_going(going) == "1,141;3,800"
 
     # Sell speed: what left the auction house between two snapshots.
     before = collector.index_rows([
@@ -206,7 +212,7 @@ def main():
         house = app.houses[113]
         items = dict(part.split(",", 1) for part in house["items"].split(";"))
         assert items["2589"] == "2000,30,2000,2000,2,30"
-        assert items["2447"] == "50,30,10,50,1000,30"
+        assert items["2447"] == "24,30,10,24,1000,30", items["2447"]
         assert house.count == len(items) == 3
         assert house.versions == "" and house.sales == "", "nothing sold in the canned data"
         stale = app.houses[114]
