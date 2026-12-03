@@ -16,7 +16,7 @@ local BUTTON_WIDTH = 120
 
 -- The columns of the deals list. `width` is in pixels.
 local COLUMNS = {
-    { key = "name", title = "Item", width = 304, align = "LEFT" },
+    { key = "name", title = "Item", width = 262, align = "LEFT" },
     { key = "price", title = "Price", width = 66, align = "RIGHT" },
     { key = "reference", title = "Usual", width = 66, align = "RIGHT" },
     { key = "discount", title = "Off", width = 38, align = "RIGHT" },

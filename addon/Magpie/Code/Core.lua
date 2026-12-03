@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.9.7"
+ns.version = "0.9.8"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -23,6 +23,7 @@ ns.defaults = {
     showWithAuctionHouse = true, -- open the deals window with the auction house
     dockInAuctionHouse = true,   -- sit inside the auction house window instead of floating
     skipJunk = true,         -- leave out grey items and white weapons and armour
+    skipRandomStats = true,  -- leave out gear whose stats differ from one listing to the next
     dealSound = true,        -- play a sound when a scan finds deals
     dealFlash = true,        -- flash the screen edges when a scan finds deals
     tooltipPrices = true,    -- show Magpie's value on item tooltips
@@ -79,6 +80,7 @@ ns.Toggles = {
     { key = "showWithAuctionHouse", label = "Open with the auction house (when not inside it)" },
     { key = "dockInAuctionHouse", label = "Sit inside the auction house window" },
     { key = "skipJunk", label = "Leave out grey items and white weapons/armour" },
+    { key = "skipRandomStats", label = "Leave out gear with random stats" },
     { key = "dealSound", label = "Sound when a scan finds deals" },
     { key = "dealFlash", label = "Screen flash when a scan finds deals" },
     { key = "tooltipPrices", label = "Prices on item tooltips" },

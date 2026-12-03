@@ -128,6 +128,8 @@ def load_addon(lua, toc_files):
         if name.endswith("Core.lua") and not KEEP_DEFAULTS:
             # These tests were written for 12 snapshots of history.
             ns.defaults.minHours = 12
+            # ... and for random-stat gear being listed.
+            ns.defaults.skipRandomStats = False
     return ns
 
 
@@ -149,6 +151,7 @@ def test_defaults(files):
             g.fire("ADDON_LOADED", "Magpie")
             assert g.MagpieDB.settings.minHours == expected, (saved, version, g.MagpieDB.settings.minHours)
             assert g.MagpieDB.settingsVersion == 3
+            assert g.MagpieDB.settings.skipRandomStats is True and g.MagpieDB.settings.skipJunk is True
     finally:
         KEEP_DEFAULTS = False
 
@@ -379,6 +382,9 @@ def test_versions_and_sales(files):
         { itemKey = { itemID = 9000, itemLevel = 20, itemSuffix = 502 }, minPrice = 30000, totalQuantity = 1 },
         { itemKey = { itemID = 9000, itemLevel = 20, itemSuffix = 777 }, minPrice = 20000, totalQuantity = 1 },
     }""")
+    g.MagpieDB.settings.skipRandomStats = True
+    assert len(list(ns.Scanner.Evaluate(g.rows)[0].values())) == 0, "random-stat gear is left out"
+    g.MagpieDB.settings.skipRandomStats = False
     found = list(ns.Scanner.Evaluate(g.rows)[0].values())
     matched, versioned = ns.Scanner.VersionMatches(g.rows)
     assert (matched, versioned) == (2, 3)
@@ -466,6 +472,20 @@ def test_selling(files):
     g.slash("post 9")
     assert "no item with that number" in g.output()
     assert ns.UI.SetMode("deals") == "deals"
+
+
+def test_layout(files):
+    """The columns of the deals list end before the row's button starts."""
+    import re
+    source = (ADDON / "Code" / "UI.lua").read_text()
+    widths = [int(w) for w in re.findall(r'title = "[^"]+", width = (\d+)', source)]
+    width = int(re.search(r"local WIDTH = (\d+)", source).group(1))
+    button = int(re.search(r"local BUTTON_WIDTH = (\d+)", source).group(1))
+    scroll = int(re.search(r"local SCROLL_WIDTH = (\d+)", source).group(1))
+    row_height = int(re.search(r"local ROW_HEIGHT = (\d+)", source).group(1))
+    columns_end = 12 + row_height + 2 + sum(widths) + 6 * (len(widths) - 1)
+    button_start = 12 + (width - 24 - scroll - 6) - button
+    assert len(widths) == 6 and columns_end + 6 <= button_start, (columns_end, button_start)
 
 
 def test_polish(files):
@@ -1178,6 +1198,7 @@ def main():
     test_versions_and_sales(files)
     test_selling(files)
     test_polish(files)
+    test_layout(files)
     test_shop_and_auctions(files)
     test_defaults(files)
     print("magpie addon: all checks passed")
