@@ -47,8 +47,10 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
 
     -- Selling to a vendor for more than the listing costs needs no history
     -- and carries no resale risk, so it is checked first.
+    -- It still has to clear the smallest-profit setting like any other deal.
     if vendorPrice and vendorPrice > unitPrice then
         local profit = (vendorPrice - unitPrice) * quantity
+        if profit < settings.minProfit then return nil, "profit too small" end
         return {
             kind = "vendor", itemID = itemID, unitPrice = unitPrice, quantity = quantity,
             cost = cost, reference = vendorPrice, profit = profit,

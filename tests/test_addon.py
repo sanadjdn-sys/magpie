@@ -984,8 +984,9 @@ def main():
     assert ns.Deals.Evaluate(4306, 1000000, 1)[1] == "over spend cap"
     assert ns.Deals.Evaluate(99999, 100, 1)[1] == "no price history"
     assert ns.Deals.Evaluate(2589, 0, 1)[1] == "no buyout"
-    vendor = ns.Deals.Evaluate(99999, 100, 5, 250)
-    assert vendor.kind == "vendor" and vendor.profit == 750
+    assert ns.Deals.Evaluate(99999, 100, 5, 250)[1] == "profit too small", "vendor deals need the smallest profit too"
+    vendor = ns.Deals.Evaluate(99999, 100, 100, 250)
+    assert vendor.kind == "vendor" and vendor.profit == 15000
 
     # Ranking: full-confidence deal ahead of the 7-day one.
     young = ns.Deals.Evaluate(6000, 30000, 1)
