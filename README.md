@@ -162,7 +162,7 @@ and each click does one step for one item. A scan never repeats by itself.
 
 Commands:
 
-- `/magpie` opens or closes the window. `/magpie scan` starts a scan.
+- `/magpie` lists every command. `/magpie show` opens or closes the window. `/magpie scan` starts a scan.
 - `/magpie found`, `/magpie check <n>`, `/magpie buy <n>` do the same steps
   from chat.
 - `/magpie deals` lists leads from the cloud price file alone, up to an hour old.

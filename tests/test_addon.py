@@ -1231,6 +1231,15 @@ def main():
     assert "flagging at 60% of market value" in text and "usual price from the last 5 days (12+ snapshots)" in text
     g.slash("help")
     assert "/magpie deals" in g.output()
+    # /magpie on its own lists the commands and leaves the window alone.
+    shown = ns.UI.IsShown()
+    g.slash("")
+    text = g.output()
+    assert "/magpie show" in text and "/magpie scan" in text and ns.UI.IsShown() == shown
+    g.slash("show")
+    assert ns.UI.IsShown() != shown
+    g.slash("show")
+    g.output()
 
     # Settings can be read and changed in game.
     g.slash("set")
