@@ -89,6 +89,20 @@ def main():
     assert collector.encode_versions(market, {"9:501": [100, 100, 1]}) == (
         "9:501,120,3,100,100,1,30;9:502,900,2,0,0,0,20;10:7,5,1,0,0,0,1")
 
+    # The going price: the cheapest listing set aside, then the 15% point
+    # of the stock left. An item with one listing has none.
+    going = collector.going_values([
+        {"item": {"id": 1}, "unit_price": 50, "quantity": 1},
+        {"item": {"id": 1}, "unit_price": 113, "quantity": 29},
+        {"item": {"id": 1}, "unit_price": 169, "quantity": 5},
+        {"item": {"id": 2}, "buyout": 400, "quantity": 1},
+        {"item": {"id": 3}, "buyout": 100, "quantity": 1},
+        {"item": {"id": 3}, "buyout": 700, "quantity": 1},
+        {"item": {"id": 3}, "buyout": 900, "quantity": 1},
+    ])
+    assert going == {1: 113, 3: 700}, going
+    assert collector.encode_going(going) == "1,113;3,700"
+
     # Sell speed: what left the auction house between two snapshots.
     before = collector.index_rows([
         {"id": 1, "item": {"id": 50}, "quantity": 1, "time_left": "VERY_LONG"},   # bought

@@ -89,6 +89,13 @@ function Data.Load(appData)
     items, count = parse(info.items)
     if type(info.versions) == "string" then versions = parseVersions(info.versions) end
     if type(info.sales) == "string" then sales = parseSales(info.sales) end
+    -- What the other current listings sit at, for items with several.
+    if type(info.going) == "string" then
+        for id, price in info.going:gmatch("(%d+),(%d+)") do
+            local record = items[tonumber(id)]
+            if record then record.going = tonumber(price) end
+        end
+    end
     house, snapshot = chosen, tonumber(info.snapshot)
     if count == 0 then return false, "price file has no items" end
     return true
