@@ -200,6 +200,8 @@ local function current()
             if not ok and problem then ns.Print(problem .. ".") end
             return ok, problem
         end
+    elseif mode == "profit" then
+        return UI.sales or {}, ns.Ledger.RowText, ns.Ledger.ButtonLabel, function() return false end
     end
     return ns.Scanner.Deals(), UI.RowText, UI.ButtonLabel, UI.Click
 end
@@ -208,7 +210,7 @@ function UI.Mode() return mode end
 
 -- Switches between the deals list, the bags and the crafting flips. Looking
 -- through the bags only reads them; the crafting list is plain arithmetic.
-local MODES = { deals = true, sell = true, craft = true, shop = true, auctions = true }
+local MODES = { deals = true, sell = true, craft = true, shop = true, auctions = true, profit = true }
 
 -- `keep` leaves the Shop tab showing what it already holds.
 function UI.SetMode(wanted, keep)
@@ -227,6 +229,8 @@ function UI.SetMode(wanted, keep)
     elseif mode == "auctions" then
         -- Opening the tab is the click that asks for the list.
         if ns.Scanner.IsOpen() then ns.Auctions.Refresh() end
+    elseif mode == "profit" then
+        UI.sales = ns.Ledger.Sales()
     end
     UI.Refresh()
     return mode
@@ -249,6 +253,8 @@ function UI.StatusLine()
         return ns.Shop.StatusLine()
     elseif mode == "auctions" then
         return ns.Auctions.StatusLine()
+    elseif mode == "profit" then
+        return ns.Ledger.StatusLine()
     end
     if scanner.IsScanning() then
         return ("Scanning, page %d ..."):format(scanner.Pages())
@@ -262,8 +268,10 @@ function UI.StatusLine()
     if not scanner.ScannedAt() then
         return prices .. " Press Scan to look for deals."
     end
-    return ("%s %d deals from %d items scanned %d min ago."):format(prices,
-        #scanner.Deals(), scanner.Seen(), math.floor((time() - scanner.ScannedAt()) / 60))
+    local slow = scanner.Slow() > 0
+        and (" %d slow sellers left out."):format(scanner.Slow()) or ""
+    return ("%s %d deals from %d items scanned %d min ago.%s"):format(prices,
+        #scanner.Deals(), scanner.Seen(), math.floor((time() - scanner.ScannedAt()) / 60), slow)
 end
 
 -- Where the window was last dragged to, kept between sessions.
@@ -334,7 +342,7 @@ local function build()
 
     local previous = scanButton
     for _, tab in ipairs({ { "deals", "Deals" }, { "shop", "Shop" }, { "sell", "Sell" },
-        { "auctions", "Auctions" }, { "craft", "Craft" } }) do
+        { "auctions", "Auctions" }, { "craft", "Craft" }, { "profit", "Profit" } }) do
         local button = Skin.Button(window, 66)
         button:SetPoint("LEFT", previous, "RIGHT", 4, 0)
         button:SetText(tab[2])

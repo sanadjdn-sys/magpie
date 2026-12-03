@@ -61,13 +61,15 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
     if record.hours < settings.minHours then return nil, "not enough history" end
     local sold = ns.Data.SoldPerDay(itemID)
     if sold == nil and ns.Data.HasSales() then sold = 0 end -- measured, and none left the house
-    if sold and sold < settings.minSalesPerDay then return nil, "sells too slowly" end
 
     local ratio = unitPrice / record.marketValue
     if ratio > settings.maxPriceRatio then return nil, "not cheap enough" end
 
     local profit = (Deals.NetSale(record.marketValue, settings) - unitPrice) * quantity
     if profit < settings.minProfit then return nil, "profit too small" end
+
+    -- Cheap, but hardly anyone buys it: left out, and counted by the scan.
+    if sold and sold < settings.minSalesPerDay then return nil, "sells too slowly" end
 
     -- Confidence grows with history and tops out at two weeks of data.
     local confidence = math.min(1, record.days / 14)

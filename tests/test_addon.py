@@ -292,9 +292,9 @@ def test_scan_and_buy(files):
         { itemKey = { itemID = 2447, itemLevel = 1, itemSuffix = 0 }, minPrice = 500, totalQuantity = 900 },
     }""")
     g.gearOnly = True
-    assert len(list(ns.Scanner.Evaluate(g.ah.browse).values())) == 0, "gear is never judged by the stack"
+    assert len(list(ns.Scanner.Evaluate(g.ah.browse)[0].values())) == 0, "gear is never judged by the stack"
     g.gearOnly = False
-    bulk = ns.Scanner.Evaluate(g.ah.browse)
+    bulk = ns.Scanner.Evaluate(g.ah.browse)[0]
     herb = bulk[1]
     assert herb.itemID == 2447 and herb.bulk and herb.quantity == 900
     assert herb.profit == (1900 - 500) * 900 and "if all 900 are this cheap" in ns.UI.RowText(herb)
@@ -379,13 +379,17 @@ def test_versions_and_sales(files):
         { itemKey = { itemID = 9000, itemLevel = 20, itemSuffix = 502 }, minPrice = 30000, totalQuantity = 1 },
         { itemKey = { itemID = 9000, itemLevel = 20, itemSuffix = 777 }, minPrice = 20000, totalQuantity = 1 },
     }""")
-    found = list(ns.Scanner.Evaluate(g.rows).values())
+    found = list(ns.Scanner.Evaluate(g.rows)[0].values())
     matched, versioned = ns.Scanner.VersionMatches(g.rows)
     assert (matched, versioned) == (2, 3)
     assert [(d.itemKey.itemSuffix, d.exact, d.variants) for d in found] == [(501, True, 1), (777, None, 3)]
     assert "several versions" in ns.UI.RowText(found[1]) and "several versions" not in ns.UI.RowText(found[0])
     g.slash("set defaults")
     assert g.MagpieDB.settings.minSalesPerDay == 0.3
+
+    # Slow sellers are left out by the scan, which counts the cheap ones it dropped.
+    found, slow = ns.Scanner.Evaluate(g.rows)
+    assert len(list(found.values())) == 0 and slow == 2, "502 was not cheap, so it is not counted"
 
 
 def test_selling(files):
@@ -546,6 +550,25 @@ def test_polish(files):
     settings.dealSound = False
     scan()
     assert g.sounds == 1, "no sound when the setting is off"
+
+    # The screen flash: two fading pulses, then it hides itself.
+    flashing = lua.eval("""function()
+        local found = {}
+        for _, f in ipairs(frames) do if f.scripts.OnUpdate then found[#found + 1] = f end end
+        return found
+    end""")
+    glow = list(flashing().values())
+    assert len(glow) == 1 and glow[0].shown, "the scan that found deals flashed"
+    assert ns.Skin.FlashAlpha(0) == 0.55 and 0 < ns.Skin.FlashAlpha(1.2) < 0.55
+    assert ns.Skin.FlashAlpha(1.6) == 0 and ns.Skin.FlashAlpha(-1) == 0
+    glow[0].scripts.OnUpdate(glow[0], 1.0)
+    assert glow[0].shown
+    glow[0].scripts.OnUpdate(glow[0], 1.0)
+    assert not glow[0].shown and len(list(flashing().values())) == 0
+    settings.dealFlash = False
+    scan()
+    assert len(list(flashing().values())) == 0, "no flash when the setting is off"
+    settings.dealFlash = True
 
     # Columns, quality colour and click-to-sort.
     cells = ns.UI.Cells(ns.Scanner.Deals()[2])
@@ -821,6 +844,32 @@ def test_shop_and_auctions(files):
     g.slash("log")
     text = g.output()
     assert "all: 2 sold, income 23g 75s 00c, real profit 13g 00s 00c on 1 bought through Magpie" in text, text
+
+    # Profit tracker: a sale is matched to the oldest purchases still unsold.
+    assert tuple(ns.Ledger.Holding()) == (0, 0)
+    lua.execute("""
+        MagpieDB.ledger[#MagpieDB.ledger + 1] = { t = clock, itemID = 2589, quantity = 10, cost = 20000, value = 5000, kind = 'market' }
+        MagpieDB.ledger[#MagpieDB.ledger + 1] = { t = clock, itemID = 2589, quantity = 10, cost = 40000, value = 5000, kind = 'market' }
+        MagpieDB.ledger[#MagpieDB.ledger + 1] = { t = clock, itemID = 7000, quantity = 4, cost = 400, value = 900, kind = 'vendor' }""")
+    assert tuple(ns.Ledger.Holding()) == (20, 60000), "things bought to vendor are not waiting on a sale"
+    assert ns.Ledger.Sold(75, 2589, 15, 150000) is True
+    flip = list(g.MagpieDB.sales.values())[-1]
+    assert flip.cost == 20000 + 5 * 4000 and flip.net == 142500
+    assert tuple(ns.Ledger.Holding()) == (5, 20000)
+    assert ns.Ledger.Sold(76, 2589, 6, 60000) is True
+    assert list(g.MagpieDB.sales.values())[-1].cost is None, "only 5 of the 6 were bought through Magpie"
+    assert tuple(ns.Ledger.Holding()) == (5, 20000)
+    assert ns.UI.SetMode("profit") == "profit"
+    shown = list(ns.UI.sales.values())
+    assert [e.id for e in shown] == [76, 75, 74, 73], "newest first"
+    assert "Linen Cloth x15  bought 4g 00s 00c, sold 14g 25s 00c after the cut, profit |cff40e040+10g 25s 00c|r" \
+        == ns.Ledger.RowText(shown[1]), ns.Ledger.RowText(shown[1])
+    assert "not bought through Magpie" in ns.Ledger.RowText(shown[0])
+    status = ns.UI.StatusLine()
+    assert "all |cff40e040+23g 25s 00c|r (2)" in status and "Holding 5 unsold, bought for 2g 00s 00c." in status, status
+    assert ns.Ledger.ButtonLabel(shown[0]) is None
+    g.slash("profit")
+    assert ns.UI.Mode() == "profit"
 
     # Posting options: how many, how long, and the undercut.
     lua.execute("bags[0] = { { itemID = 2447, stackCount = 20, isBound = false }, { itemID = 1210, stackCount = 1, isBound = false } }")

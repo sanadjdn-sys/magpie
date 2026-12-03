@@ -17,6 +17,7 @@ local state = {
     deals = {},       -- result of the last finished scan
     scannedAt = nil,  -- time() of the last finished scan
     seen = 0,         -- item rows in the last finished scan
+    slow = 0,         -- cheap items the last scan left out for selling too slowly
 }
 
 local listeners = {}
@@ -74,7 +75,7 @@ end
 -- Turns browse rows into ranked deals. Each row is one kind of item with its
 -- lowest price and the number listed.
 function Scanner.Evaluate(results, settings)
-    local variants = {}
+    local variants, slow = {}, 0
     for _, row in ipairs(results) do
         local id = row.itemKey and row.itemKey.itemID
         if id then variants[id] = (variants[id] or 0) + 1 end
@@ -85,9 +86,10 @@ function Scanner.Evaluate(results, settings)
         if key and key.itemID and row.minPrice and row.minPrice > 0
             and (not Scanner.IsSkipped(key.itemID) or ns.Watch.Target(key.itemID)) then
             local vendor = vendorPrice(key.itemID)
-            local deal = ns.Deals.Evaluate(key.itemID, row.minPrice, 1, vendor, settings,
+            local deal, reason = ns.Deals.Evaluate(key.itemID, row.minPrice, 1, vendor, settings,
                 key.itemSuffix)
             if not deal then deal = bulkDeal(row, vendor, settings) end
+            if not deal and reason == "sells too slowly" then slow = slow + 1 end
             if deal then
                 deal.itemKey = key
                 deal.listed = row.totalQuantity
@@ -99,7 +101,7 @@ function Scanner.Evaluate(results, settings)
             end
         end
     end
-    return ns.Deals.Sort(deals)
+    return ns.Deals.Sort(deals), slow
 end
 
 -- How many of the scanned gear versions the price file knows exactly.
@@ -123,11 +125,15 @@ local function finish(reason)
     state.run = nil
     local ok, results = api("GetBrowseResults")
     if reason == "complete" and ok and type(results) == "table" then
-        state.deals = Scanner.Evaluate(results)
+        state.deals, state.slow = Scanner.Evaluate(results)
         state.seen = #results
         state.scannedAt = time()
         ns.Print(("scan finished: %d items in %.0f s, %d deals."):format(
             #results, now() - run.started, #state.deals))
+        if state.slow > 0 then
+            ns.Print(("%d cheap items left out because they rarely sell (under %s a day)."):format(
+                state.slow, tostring(ns.settings.minSalesPerDay)))
+        end
         announce(#state.deals)
         local matched, versioned = Scanner.VersionMatches(results)
         if versioned > 0 then
@@ -171,6 +177,7 @@ function Scanner.IsScanning() return state.run ~= nil end
 function Scanner.Pages() return state.run and state.run.pages or 0 end
 function Scanner.Deals() return state.deals end
 function Scanner.Seen() return state.seen end
+function Scanner.Slow() return state.slow end
 function Scanner.ScannedAt() return state.scannedAt end
 
 -- The skip list: items the player never wants flagged again.
@@ -207,7 +214,9 @@ end
 
 -- A sound and an on-screen line when a scan turns up deals.
 function announce(count)
-    if count == 0 or not (ns.settings and ns.settings.dealSound) then return end
+    if count == 0 or not ns.settings then return end
+    if ns.settings.dealFlash and ns.Skin then ns.Skin.Flash() end
+    if not ns.settings.dealSound then return end
     pcall(function()
         PlaySound(SOUNDKIT and SOUNDKIT.AUCTION_WINDOW_OPEN or 5274, "Master")
     end)

@@ -133,3 +133,55 @@ function Skin.Window(width, height, titleText, onMoved)
     close:SetScript("OnClick", function() window:Hide() end)
     return window
 end
+
+-- A short glow along the edges of the screen. It only draws; it takes no
+-- clicks and does nothing else.
+local flash
+
+local function buildFlash()
+    local frame = CreateFrame("Frame", nil, UIParent)
+    frame:SetAllPoints(UIParent)
+    frame:SetFrameStrata("FULLSCREEN_DIALOG")
+    if frame.EnableMouse then frame:EnableMouse(false) end
+    local accent = Skin.colors.accent
+    for _, edge in ipairs({
+        { "TOPLEFT", "TOPRIGHT", nil, 28 }, { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 28 },
+        { "TOPLEFT", "BOTTOMLEFT", 28, nil }, { "TOPRIGHT", "BOTTOMRIGHT", 28, nil },
+    }) do
+        local bar = frame:CreateTexture(nil, "OVERLAY")
+        bar:SetColorTexture(accent[1], accent[2], accent[3], 1)
+        bar:SetPoint(edge[1], frame, edge[1], 0, 0)
+        bar:SetPoint(edge[2], frame, edge[2], 0, 0)
+        if edge[3] then bar:SetWidth(edge[3]) else bar:SetHeight(edge[4]) end
+    end
+    frame:Hide()
+    return frame
+end
+
+Skin.FLASH_SECONDS = 1.6
+
+-- How bright the flash is `elapsed` seconds in: two pulses, then nothing.
+function Skin.FlashAlpha(elapsed)
+    if elapsed < 0 or elapsed >= Skin.FLASH_SECONDS then return 0 end
+    local pulse = (elapsed % 0.8) / 0.8
+    return 0.55 * (1 - pulse)
+end
+
+function Skin.Flash()
+    local ok = pcall(function()
+        flash = flash or buildFlash()
+        local elapsed = 0
+        flash:SetAlpha(Skin.FlashAlpha(0))
+        flash:SetScript("OnUpdate", function(self, passed)
+            elapsed = elapsed + (tonumber(passed) or 0)
+            if elapsed >= Skin.FLASH_SECONDS then
+                self:SetScript("OnUpdate", nil)
+                self:Hide()
+                return
+            end
+            self:SetAlpha(Skin.FlashAlpha(elapsed))
+        end)
+        flash:Show()
+    end)
+    return ok
+end
