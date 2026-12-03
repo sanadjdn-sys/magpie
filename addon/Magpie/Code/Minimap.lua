@@ -6,14 +6,23 @@ local _, ns = ...
 local MinimapButton = {}
 ns.MinimapButton = MinimapButton
 
-local RADIUS = 80
+local OUTSIDE = 12 -- how far the button's centre sits beyond the minimap's edge
 local button
+
+-- The distance from the minimap's centre to the button's centre. It follows
+-- the minimap's real size, which differs between game versions and when the
+-- minimap is resized, so the button always sits on the outer rim.
+function MinimapButton.Radius()
+    local width = Minimap and Minimap.GetWidth and Minimap:GetWidth()
+    if type(width) ~= "number" or width <= 0 then width = 140 end
+    return width / 2 + OUTSIDE
+end
 
 -- Where the button sits for an angle in degrees, as offsets from the
 -- minimap's centre.
 function MinimapButton.Offset(angle)
-    local radians = math.rad(angle)
-    return math.cos(radians) * RADIUS, math.sin(radians) * RADIUS
+    local radians, radius = math.rad(angle), MinimapButton.Radius()
+    return math.cos(radians) * radius, math.sin(radians) * radius
 end
 
 local function place()
@@ -68,6 +77,8 @@ local function build()
         if GameTooltip then GameTooltip:Hide() end
     end)
     place()
+    -- Stay on the rim if the minimap changes size.
+    if Minimap.HookScript then pcall(Minimap.HookScript, Minimap, "OnSizeChanged", place) end
 end
 
 function MinimapButton.Click(pressed)

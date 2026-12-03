@@ -496,7 +496,10 @@ def test_polish(files):
     # The minimap button: left-click opens settings, right-click the window.
     assert ns.MinimapButton.Update() is True
     x, y = ns.MinimapButton.Offset(0)
-    assert round(x) == 80 and round(y) == 0
+    assert round(x) == 82 and round(y) == 0, "a minimap of unknown size counts as 140 wide"
+    lua.execute("function Minimap:GetWidth() return 200 end")
+    x, y = ns.MinimapButton.Offset(90)
+    assert round(x) == 0 and round(y) == 112, "the button sits outside the minimap's edge"
     assert not ns.Settings.IsShown() and not ns.UI.IsShown()
     ns.MinimapButton.Click("LeftButton")
     assert ns.Settings.IsShown() and not ns.UI.IsShown()
