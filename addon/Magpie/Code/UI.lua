@@ -139,6 +139,21 @@ function UI.Cells(deal)
     }
 end
 
+-- Starts a scan for the auto-scan setting when one is due. Never while a
+-- deal is being checked or bought, so the list does not change under a
+-- purchase. Returns true when a scan was started.
+function UI.AutoScan()
+    if mode ~= "deals" or not UI.IsShown() or not ns.Scanner.AutoDue() then return false end
+    if ns.Buy.Active() then return false end
+    for _, deal in ipairs(ns.Scanner.Deals()) do
+        if deal.stage and deal.stage ~= "found" and deal.stage ~= "failed" and deal.stage ~= "sent" then
+            return false
+        end
+    end
+    sortKey = nil
+    return (ns.Scanner.Start(true))
+end
+
 -- What a row shows in place of its button while the game is answering.
 function UI.StageText(deal)
     if deal.stage == "checking" then return "checking ..." end
@@ -364,6 +379,17 @@ local function build()
     end
     scanButton:SetScript("OnClick", startScan)
 
+    -- The auto-scan setting: once a second while this window is on screen,
+    -- see whether another scan is due. A hidden window runs nothing.
+    local pulse, waited = CreateFrame("Frame", nil, window), 0
+    pulse.autoScan = true
+    pulse:SetScript("OnUpdate", function(_, elapsed)
+        waited = waited + (elapsed or 0)
+        if waited < 1 then return end
+        waited = 0
+        UI.AutoScan()
+    end)
+
     -- On the Deals tab: scan again for a fresh list of deals.
     refreshButton = Skin.Button(window, 80)
     refreshButton:SetPoint("TOPRIGHT", window, "TOPRIGHT", -12, -32)
@@ -573,7 +599,11 @@ function UI.Offset() return offset end
 
 function UI.Refresh()
     if not window or not window:IsShown() then return end
-    statusText:SetText(UI.StatusLine())
+    local status = UI.StatusLine()
+    if mode == "deals" and ns.settings and ns.settings.autoScan then
+        status = status .. "  Auto-scan is on."
+    end
+    statusText:SetText(status)
     drawHeaders()
     local entries, rowText, buttonLabel = current()
     local shown = visibleRows()

@@ -158,7 +158,7 @@ hour auctions and `/magpie set undercut <percent>` how far under the lowest
 listing the suggested price sits.
 
 Nothing is bought, looked up or scanned without a click or a typed command,
-and each click does one step for one item. A scan never repeats by itself.
+and each click does one step for one item. A scan never repeats by itself unless you turn on "Keep scanning while the Deals tab is open" in the settings (off by default). That setting only reads listings: it rescans about a minute after the last scan ended, only while the Deals tab is on screen with the auction house open, and stops while you are marked away or are checking or buying something. Buying is always your own clicks.
 
 Commands:
 
