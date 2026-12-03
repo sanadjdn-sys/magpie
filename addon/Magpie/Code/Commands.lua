@@ -340,7 +340,7 @@ end
 
 local function help()
     ns.Print("commands:")
-    print("  /magpie              open or close the deals window")
+    print("  /magpie show         open or close the Magpie window")
     print("  /magpie scan         scan the auction house for deals")
     print("  /magpie found        list the deals from the last scan")
     print("  /magpie check <n>    look up deal n's live listings")
@@ -367,7 +367,9 @@ SLASH_MAGPIE1 = "/magpie"
 SlashCmdList["MAGPIE"] = function(input)
     local command, argument = (input or ""):match("^%s*(%S*)%s*(.-)%s*$")
     command = (command or ""):lower()
-    if command == "" or command == "show" then
+    if command == "" then
+        help() -- typing /magpie on its own lists the commands
+    elseif command == "show" then
         ns.UI.Toggle()
     elseif command == "scan" then
         scan()
