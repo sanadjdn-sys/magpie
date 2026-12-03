@@ -94,9 +94,10 @@ once every install has updated.
 The `release` branch is what players receive. It is moved forward to `main`
 by hand when a build is ready: `git push origin main:release`.
 
-In game, open the auction house. Magpie opens inside it, over the game's
-own panels, with a **Magpie** tab beside the game's tabs. Clicking one of
-the game's tabs shows its panel again and the Magpie tab brings Magpie back.
+In game, open the auction house and click the **Magpie** tab at the bottom,
+after the game's own tabs (and any another addon added, such as
+Auctionator's). Magpie then fills the auction house's page; clicking one of
+the game's tabs goes back to it.
 The setting "Sit inside the auction house window" turns this off.
 
 1. Press **Scan**. One full scan takes under a minute and only reads.

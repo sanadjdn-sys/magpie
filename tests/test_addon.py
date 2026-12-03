@@ -906,14 +906,22 @@ def test_shop_and_auctions(files):
         parents = {}
     """)
     g.fire("AUCTION_HOUSE_SHOW")
-    assert ns.UI.IsShown() and ns.UI.IsDocked(), "opens inside the auction house"
-    tab = [ns.UI.AuctionTab()]
-    assert tab[0] and tab[0].scripts.OnClick
-    browse = g.AuctionHouseFrame.Tabs[1]
+    assert not ns.UI.IsShown(), "the game's Buy page stays in front until the Magpie tab is clicked"
+    tab = ns.UI.AuctionTab()
+    tabs = list(g.AuctionHouseFrame.Tabs.values())
+    assert tab and len(tabs) == 3 and tab.magpieIndex == 3, "added after the last tab"
+    assert lua.eval("AuctionHouseFrame.Tabs[3] == _G.MagpieAuctionHouseTab or AuctionHouseFrame.Tabs[3].magpieIndex == 3")
+    tab.scripts.OnClick(tab)
+    assert ns.UI.IsShown() and ns.UI.IsDocked(), "the Magpie tab opens it inside the auction house"
+    browse = tabs[0]
     browse.scripts.OnClick(browse)
-    assert not ns.UI.IsShown(), "a click on one of the game's tabs shows the game's panel"
-    tab[0].scripts.OnClick(tab[0])
+    assert not ns.UI.IsShown(), "a click on one of the game's tabs shows the game's page"
+    tab.scripts.OnClick(tab)
     assert ns.UI.IsShown() and ns.UI.IsDocked(), "the Magpie tab brings it back"
+    g.fire("AUCTION_HOUSE_CLOSED")
+    assert not ns.UI.IsShown() and not ns.UI.IsDocked()
+    g.fire("AUCTION_HOUSE_SHOW")
+    assert not ns.UI.IsShown() and len(list(g.AuctionHouseFrame.Tabs.values())) == 3, "one tab only"
     g.fire("AUCTION_HOUSE_CLOSED")
     assert not ns.UI.IsShown() and not ns.UI.IsDocked()
     lua.execute("AuctionHouseFrame.shown = false")

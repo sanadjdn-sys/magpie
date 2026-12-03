@@ -607,16 +607,18 @@ local function auctionHouse()
     return nil
 end
 
--- Lays the window over the auction house's own panels, like one of its
--- tabs. Clicking any of the game's tabs, or Magpie's close button, shows
--- the game's panels again.
+-- Lays the window over the auction house's panels, below its title bar and
+-- above its tabs, like the page of one of its tabs.
 local function dock(frame)
     window:SetParent(frame)
     window:ClearAllPoints()
-    window:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
-    window:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+    window:SetPoint("TOPLEFT", frame, "TOPLEFT", 2, -22)
+    window:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -2, 2)
+    -- Parenting takes on the auction house's layer; lift it back above the
+    -- auction house's own panels so none of them show through.
+    window:SetFrameStrata("HIGH")
     if window.SetFrameLevel and frame.GetFrameLevel then
-        window:SetFrameLevel((frame:GetFrameLevel() or 0) + 50)
+        window:SetFrameLevel((frame:GetFrameLevel() or 0) + 100)
     end
     window:SetMovable(false)
     docked = true
@@ -633,26 +635,72 @@ local function undock()
     restorePosition()
 end
 
--- A "Magpie" tab beside the auction house's own tabs.
+-- Marks the Magpie tab as the chosen one, or gives the mark back to the
+-- game's tab that was chosen before.
+local gameTab = 1
+local function selectTab(on)
+    if not ahTab then return end
+    local frame = ahTab:GetParent()
+    if ahTab.SetActive then
+        ahTab:SetActive(on)
+    elseif frame and PanelTemplates_SetTab then
+        pcall(PanelTemplates_SetTab, frame, on and ahTab.magpieIndex or gameTab)
+    end
+end
+
+-- Hides the window when one of the game's tabs is clicked.
+local function onGameTab(index)
+    gameTab = index
+    if docked and window and window:IsShown() then
+        window:Hide()
+        selectTab(false)
+    end
+end
+
+-- A "Magpie" tab after the auction house's own tabs (and any another addon
+-- added), made from the game's own tab template so it looks like theirs.
 local function addTab(frame)
     if ahTab then return end
-    ahTab = ns.Skin.Button(frame, 90, 28)
-    ahTab:SetText("Magpie")
-    local tabs = type(frame.Tabs) == "table" and frame.Tabs or {}
+    if type(frame.Tabs) ~= "table" then frame.Tabs = {} end
+    local tabs = frame.Tabs
     local last = tabs[#tabs]
-    if last then
-        ahTab:SetPoint("LEFT", last, "RIGHT", 4, 0)
+    local ok, tab = pcall(CreateFrame, "Button", "MagpieAuctionHouseTab", frame, "AuctionHouseFrameTabTemplate")
+    if ok and tab then
+        tab:SetText("Magpie")
+        if PanelTemplates_TabResize then pcall(PanelTemplates_TabResize, tab, 0) end
+        if last then
+            tab:SetPoint("LEFT", last, "RIGHT", -15, 0)
+        else
+            tab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 20, 2)
+        end
+        for index, other in ipairs(tabs) do
+            if other.HookScript then
+                pcall(other.HookScript, other, "OnClick", function() onGameTab(index) end)
+            end
+        end
+        tabs[#tabs + 1] = tab
+        tab.magpieIndex = #tabs
+        if PanelTemplates_SetNumTabs then pcall(PanelTemplates_SetNumTabs, frame, #tabs) end
     else
-        ahTab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 300, 2)
-    end
-    ahTab:SetScript("OnClick", function()
-        if UI.IsShown() then UI.Hide() else UI.Show() end
-    end)
-    for _, tab in ipairs(tabs) do
-        if tab.HookScript then
-            pcall(tab.HookScript, tab, "OnClick", function() if docked then UI.Hide() end end)
+        -- No tab template in this client: a flat button in the same place.
+        tab = ns.Skin.Button(frame, 90, 28)
+        tab:SetText("Magpie")
+        if last then
+            tab:SetPoint("LEFT", last, "RIGHT", 4, 0)
+        else
+            tab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 20, 2)
+        end
+        for index, other in ipairs(tabs) do
+            if other.HookScript then
+                pcall(other.HookScript, other, "OnClick", function() onGameTab(index) end)
+            end
         end
     end
+    ahTab = tab
+    ahTab:SetScript("OnClick", function()
+        if docked and UI.IsShown() then return end
+        UI.Show()
+    end)
 end
 
 -- Puts the window inside the auction house when that is open and wanted,
@@ -666,7 +714,6 @@ function UI.Place()
     else
         undock()
     end
-    if ahTab then ahTab:SetActive(docked and window:IsShown()) end
     return docked
 end
 
@@ -686,7 +733,7 @@ function UI.Show()
     end
     UI.Place()
     window:Show()
-    if ahTab then ahTab:SetActive(docked) end
+    if docked then selectTab(true) end
     UI.Refresh()
     return true
 end
@@ -697,7 +744,7 @@ end
 
 function UI.Hide()
     if window then window:Hide() end
-    if ahTab then ahTab:SetActive(false) end
+    if docked then selectTab(false) end
 end
 
 function UI.Toggle()
@@ -706,12 +753,14 @@ end
 
 ns.Scanner.OnChange(function(what)
     if what == "open" then
-        if ns.settings and ns.settings.showWithAuctionHouse then
+        -- Inside the auction house Magpie waits behind its tab, leaving the
+        -- game's own Buy page in front until the tab is clicked.
+        local frame = ns.settings and ns.settings.dockInAuctionHouse and auctionHouse()
+        if frame then
+            gameTab = 1
+            pcall(addTab, frame)
+        elseif ns.settings and ns.settings.showWithAuctionHouse then
             UI.Show()
-        elseif ns.settings and ns.settings.dockInAuctionHouse then
-            -- Just add the tab, so Magpie is one click away.
-            local frame = auctionHouse()
-            if frame then pcall(addTab, frame) end
         end
     elseif what == "closed" then
         UI.Hide()
