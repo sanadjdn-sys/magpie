@@ -50,6 +50,7 @@ KEEP_DAYS = 30        # daily values older than this are dropped
 KEEP_HOUR_FILES = 2   # days of per-snapshot detail to keep
 SALES_DAYS = 7        # sell speed is measured over this many days
 SALES_MIN_HOURS = 24  # hours of comparisons needed before a sell speed is published
+SOLD_MIN_UNITS = 3    # units seen sold before their prices are trusted over listings
 APPDATA_VERSION = 2
 
 summary = []
@@ -264,18 +265,24 @@ TIME_LEFT = {"SHORT": 0, "MEDIUM": 1, "LONG": 2, "VERY_LONG": 3}
 
 
 def index_rows(rows):
-    """{auction id: [item id, quantity, time-left code]} for one snapshot."""
+    """{auction id: [item id, quantity, time-left code, unit price]} for one snapshot.
+
+    The unit price is left off for listings with no buyout.
+    """
     index = {}
     for row in rows:
         item = row.get("item")
         if isinstance(item, dict) and isinstance(item.get("id"), int) and "id" in row:
-            index[str(row["id"])] = [
-                item["id"], row.get("quantity") or 1, TIME_LEFT.get(row.get("time_left"), 0)]
+            entry = [item["id"], row.get("quantity") or 1, TIME_LEFT.get(row.get("time_left"), 0)]
+            price = unit_price(row)
+            if price is not None:
+                entry.append(price)
+            index[str(row["id"])] = entry
     return index
 
 
-def count_sales(previous, current, gap_seconds):
-    """Units per item that left the auction house between two snapshots.
+def gone(previous, current, gap_seconds):
+    """[(item id, units, unit price or None)] for what left between two snapshots.
 
     A listing that vanished while it still had more time left than the gap
     cannot have expired, so it was bought (or, less often, cancelled). A
@@ -288,14 +295,27 @@ def count_sales(previous, current, gap_seconds):
         needed = TIME_LEFT["VERY_LONG"]   # at least 12 hours were left
     else:
         return None
-    sold = {}
-    for auction_id, (item_id, quantity, left) in previous.items():
+    left_house = []
+    for auction_id, entry in previous.items():
+        item_id, quantity, left = entry[0], entry[1], entry[2]
+        price = entry[3] if len(entry) > 3 else None
         now = current.get(auction_id)
         if now is None:
             if left >= needed:
-                sold[item_id] = sold.get(item_id, 0) + quantity
+                left_house.append((item_id, quantity, price))
         elif now[1] < quantity:
-            sold[item_id] = sold.get(item_id, 0) + quantity - now[1]
+            left_house.append((item_id, quantity - now[1], price))
+    return left_house
+
+
+def count_sales(previous, current, gap_seconds):
+    """Units per item that left the auction house between two snapshots."""
+    left_house = gone(previous, current, gap_seconds)
+    if left_house is None:
+        return None
+    sold = {}
+    for item_id, units, _ in left_house:
+        sold[item_id] = sold.get(item_id, 0) + units
     return sold
 
 
@@ -308,13 +328,18 @@ def record_sales(data_dir, house, stamp, rows):
     current = index_rows(rows)
     if seen and seen.get("stamp") and stamp > seen["stamp"]:
         gap = stamp - seen["stamp"]
-        sold = count_sales(seen["rows"], current, gap)
-        if sold is not None:
+        left_house = gone(seen["rows"], current, gap)
+        if left_house is not None:
             day = sales.setdefault(day_of(stamp), {"hours": 0, "items": {}})
             day["hours"] = round(day["hours"] + gap / 3600, 2)
-            for item_id, units in sold.items():
+            # "prices" holds, per item, how many units went at each price.
+            prices = day.setdefault("prices", {})
+            for item_id, units, price in left_house:
                 key = str(item_id)
                 day["items"][key] = day["items"].get(key, 0) + units
+                if price is not None:
+                    at = prices.setdefault(key, {})
+                    at[str(price)] = at.get(str(price), 0) + units
     for old in sorted(sales)[:-SALES_DAYS]:
         del sales[old]
     write_gz(seen_path, {"stamp": stamp, "rows": current})
@@ -332,6 +357,47 @@ def sales_rates(sales):
         for item_id, units in day["items"].items():
             totals[item_id] = totals.get(item_id, 0) + units
     return {item_id: units * 24 / hours for item_id, units in totals.items()}
+
+
+def sold_values(sales):
+    """{item id: the middle price its units actually went for}.
+
+    Blizzard publishes listings, not sales, so a sale is a listing that left
+    the house before it could expire. Covers the last MARKET_DAYS days and
+    only items with at least SOLD_MIN_UNITS units seen going.
+    """
+    totals = {}
+    for day in sorted(sales)[-MARKET_DAYS:]:
+        for item_id, at in sales[day].get("prices", {}).items():
+            merged = totals.setdefault(item_id, {})
+            for price, units in at.items():
+                merged[int(price)] = merged.get(int(price), 0) + units
+    values = {}
+    for item_id, at in totals.items():
+        units = sum(at.values())
+        if units < SOLD_MIN_UNITS:
+            continue
+        running = 0
+        for price in sorted(at):
+            running += at[price]
+            if running * 2 >= units:
+                values[item_id] = price
+                break
+    return values
+
+
+def apply_sold(market, sold):
+    """Lowers a listing-based market value to what the item really sold for.
+
+    Listings only show asking prices, and an item nobody buys at its asking
+    price would otherwise look worth that much. A sold price never raises a
+    value: a cancelled high listing looks the same as a sale.
+    """
+    adjusted = dict(market)
+    for item_id, price in sold.items():
+        if item_id in adjusted and 0 < price < adjusted[item_id][0]:
+            adjusted[item_id] = (price,) + tuple(adjusted[item_id][1:])
+    return adjusted
 
 
 def encode_sales(rates):
@@ -443,8 +509,8 @@ def collect(data_dir, dry_run):
             daily = read_gz(os.path.join(data_dir, "daily", f"{house}.json.gz"), {})
             previous = status.get(str(house), {}).get("snapshot")
             if daily and previous:
-                market = market_values(daily)
                 sales = read_gz(os.path.join(data_dir, "sales", f"{house}.json.gz"), {})
+                market = apply_sold(market_values(daily), sold_values(sales))
                 appdata[house] = {
                     "snapshot": previous, "days": len(daily),
                     "count": sum(1 for k in market if ":" not in k),
@@ -478,7 +544,8 @@ def collect(data_dir, dry_run):
                 "items": sum(1 for k in reduced if ":" not in str(k)),
             }
 
-        market = market_values(daily)
+        sold = sold_values(sales)
+        market = apply_sold(market_values(daily), sold)
         latest = {str(k): v for k, v in reduced.items()}
         rates = sales_rates(sales)
         plain = sum(1 for k in market if ":" not in k)
@@ -491,7 +558,7 @@ def collect(data_dir, dry_run):
             "sales": encode_sales(rates),
         }
         extras.append(f"House {house}: {len(market) - plain:,} gear versions priced, "
-                      f"sell speed known for {len(rates):,} items.")
+                      f"sell speed known for {len(rates):,} items, sold prices for {len(sold):,}.")
         when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(stamp))
         note(f"| {house} | {when} | {result} | {status[str(house)]['items']:,} | {plain:,} | {len(daily)} |")
 
