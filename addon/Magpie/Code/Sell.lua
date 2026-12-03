@@ -92,7 +92,7 @@ end
 function Sell.List() return list end
 
 function Sell.RowText(entry)
-    local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(entry.itemID)
+    local name = ns.ItemName(entry.itemID)
     local amount = ("x%d"):format(entry.quantity)
     if entry.post < entry.quantity then amount = ("%d of %d"):format(entry.post, entry.quantity) end
     local text = ("%s %s  post at %s each (usual %s, lowest listed %s)"):format(

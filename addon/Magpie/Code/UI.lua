@@ -60,7 +60,7 @@ function UI.ButtonLabel(deal)
 end
 
 function UI.RowText(deal)
-    local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(deal.itemID)
+    local name = ns.ItemName(deal.itemID)
     local text = ("%s  %s, usually %s (%d%% off), profit %s"):format(
         name or ("item " .. deal.itemID),
         ns.FormatMoney(deal.unitPrice), ns.FormatMoney(deal.reference),
@@ -94,7 +94,7 @@ function UI.RowText(deal)
 end
 
 local function itemName(itemID)
-    local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID)
+    local name = ns.ItemName(itemID)
     return name or ("item " .. itemID)
 end
 
@@ -860,7 +860,7 @@ end
 function UI.Browse(entry)
     local frame = auctionHouse()
     if not frame then return false, "open the auction house first" end
-    local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(entry.itemID)
+    local name = ns.ItemName(entry.itemID)
     if not name then return false, "the game has not sent that item's name yet, try again" end
     local bar = frame.SearchBar
     if not (bar and bar.SetSearchText and bar.StartSearch) then

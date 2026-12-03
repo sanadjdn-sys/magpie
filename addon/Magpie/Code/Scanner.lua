@@ -210,6 +210,25 @@ local function onPage()
     changed("progress")
 end
 
+-- Another window (the game's Buy page, another addon) started a search of
+-- its own while a scan was running. The answers now belong to that search,
+-- so the scan is dropped and the results of the last full scan stay up.
+local sending = false
+local function onOtherSearch()
+    local run = state.run
+    if not run or sending then return end
+    state.run = nil
+    state.rested = now()
+    if not run.auto then
+        ns.Print("scan stopped: another auction house search took over. The last results are kept.")
+    end
+    changed("scan")
+end
+Scanner.OnOtherSearch = onOtherSearch
+if hooksecurefunc and C_AuctionHouse and C_AuctionHouse.SendBrowseQuery then
+    pcall(hooksecurefunc, C_AuctionHouse, "SendBrowseQuery", function() onOtherSearch() end)
+end
+
 -- Seconds an automatic scan waits after the last scan ended or was refused.
 local AUTO_PAUSE = 60
 Scanner.AUTO_PAUSE = AUTO_PAUSE
@@ -233,9 +252,11 @@ function Scanner.Start(auto)
     if not state.open then return false, "open the auction house first" end
     if state.run then return false, "a scan is already running" end
     if ns.Data.Count() == 0 then return false, "no price data loaded" end
+    sending = true
     local ok, err = api("SendBrowseQuery", {
         searchString = "", sorts = {}, filters = {}, itemClassFilters = {},
     })
+    sending = false
     if not ok then
         state.rested = now() -- a refused scan waits out the pause as well
         return false, "the game refused the scan (" .. tostring(err) .. ")"

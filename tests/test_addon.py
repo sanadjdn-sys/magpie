@@ -19,7 +19,15 @@ SlashCmdList = {}
 money = 100000000
 function GetMoney() return money end
 Enum = { AuctionHouseSortOrder = { Buyout = 4 } }
-C_Timer = { After = function() end }
+C_Timer = { After = function(_, fn) if runTimers then fn() end end }
+function hooksecurefunc(owner, name, after)
+    local original = owner[name]
+    owner[name] = function(...)
+        local a, b, c = original(...)
+        after(...)
+        return a, b, c
+    end
+end
 C_Item = {
     GetItemNameByID = function(id) if id == 2589 then return "Linen Cloth" end end,
     GetItemInfo = function(id) if id == 7000 then return "x", nil, 1, 1, 1, "", "", 1, "", 1, 900 end end,
@@ -476,6 +484,26 @@ def test_auto_scan(files):
     lua.execute("clock = clock + 600")
     assert ns.UI.AutoScan() is False and count("SendBrowseQuery") == 3
 
+    # Another window's search during a scan: the scan is dropped and the
+    # deals from the last full scan stay up.
+    g.fire("AUCTION_HOUSE_SHOW")
+    assert ns.UI.AutoScan() is True and ns.Scanner.IsScanning()
+    before = [d.itemID for d in ns.Scanner.Deals().values()]
+    assert before == [2589]
+    lua.execute("ah.browse = {}")
+    g.C_AuctionHouse.SendBrowseQuery(lua.table())
+    assert not ns.Scanner.IsScanning()
+    g.page()
+    assert [d.itemID for d in ns.Scanner.Deals().values()] == before, "results survive the other search"
+    g.output()
+    lua.execute("clock = clock + 600")
+    g.slash("scan")
+    g.C_AuctionHouse.SendBrowseQuery(lua.table())
+    assert "another auction house search took over" in g.output()
+    assert [d.itemID for d in ns.Scanner.Deals().values()] == before
+    lua.execute("clock = clock + 600")
+    g.fire("AUCTION_HOUSE_CLOSED")
+
     # A refused scan waits out the pause too.
     g.fire("AUCTION_HOUSE_SHOW")
     lua.execute("local real = C_AuctionHouse.SendBrowseQuery; C_AuctionHouse.SendBrowseQuery = function() error('throttled') end; restore = function() C_AuctionHouse.SendBrowseQuery = real end")
@@ -484,6 +512,105 @@ def test_auto_scan(files):
     assert ns.UI.AutoScan() is False
     lua.execute("clock = clock + 60")
     assert ns.UI.AutoScan() is True
+
+
+def test_outside_purchases(files):
+    """Purchases made in another auction house window feed the profit tracker."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    g = lua.globals()
+    lua.execute(f"""MagpieAppData = {{ version = 2, generated = clock, region = "eu", houses = {{
+        [114] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}" }} }} }}""")
+    ns = load_addon(lua, files)
+    g.fire("ADDON_LOADED", "Magpie")
+    g.fire("AUCTION_HOUSE_SHOW")
+    ledger = lambda: list((g.MagpieDB.ledger or lua.table()).values())
+    lua.execute("""ah.items[818] = {
+        { auctionID = 31, buyoutAmount = 60000, quantity = 1 },
+        { auctionID = 32, buyoutAmount = 90000, bidAmount = 1000, quantity = 1 },
+    }""")
+    key = lua.eval("{ itemID = 818, itemLevel = 1, itemSuffix = 0 }")
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", key)
+
+    # Another window buys an item out: recorded once the game confirms it.
+    g.C_AuctionHouse.PlaceBid(31, 60000)
+    assert ledger() == [], "nothing is recorded before the game confirms"
+    g.output()
+    g.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 31)
+    assert "noted your purchase" in g.output()
+    bought = ledger()
+    assert len(bought) == 1 and (bought[0].itemID, bought[0].quantity, bought[0].cost) == (818, 1, 60000)
+    assert bought[0].kind == "outside" and bought[0].value == 200000
+    g.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 31)
+    assert len(ledger()) == 1
+    # A bid under the buyout, and a listing never looked up, are left alone.
+    g.C_AuctionHouse.PlaceBid(32, 2000)
+    g.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 32)
+    g.C_AuctionHouse.PlaceBid(99, 5)
+    g.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 99)
+    assert len(ledger()) == 1
+
+    # Commodities: the quoted total, once the purchase succeeds.
+    g.fire("COMMODITY_PRICE_UPDATED", 500, 10000)
+    g.C_AuctionHouse.ConfirmCommoditiesPurchase(2447, 20)
+    g.fire("COMMODITY_PURCHASE_SUCCEEDED")
+    assert [(e.itemID, e.quantity, e.cost) for e in ledger()][1:] == [(2447, 20, 10000)]
+    g.C_AuctionHouse.ConfirmCommoditiesPurchase(2447, 20)
+    g.fire("COMMODITY_PURCHASE_SUCCEEDED")
+    assert len(ledger()) == 2, "no quote, no record"
+    g.fire("COMMODITY_PRICE_UPDATED", 500, 10000)
+    g.C_AuctionHouse.ConfirmCommoditiesPurchase(2447, 20)
+    g.fire("COMMODITY_PURCHASE_FAILED")
+    g.fire("COMMODITY_PURCHASE_SUCCEEDED")
+    assert len(ledger()) == 2
+
+    # They are stock for the profit tracker, not picked deals.
+    assert ns.Ledger.Summary().purchases == 0
+    assert tuple(ns.Ledger.Holding()) == (21, 70000)
+    assert ns.Ledger.Sold(501, 818, 1, 100000) is True
+    sale = list(g.MagpieDB.sales.values())[-1]
+    assert sale.cost == 60000 and sale.net == 95000
+    assert ns.Ledger.SalesSummary().profit == 35000
+
+    # Magpie's own purchase is recorded once, by Magpie.
+    lua.execute("""ah.browse = {
+        { itemKey = { itemID = 818, itemLevel = 1, itemSuffix = 0 }, minPrice = 60000, totalQuantity = 1 },
+    }""")
+    g.slash("scan")
+    for _ in range(3):
+        g.page()
+    deal = ns.Scanner.Deals()[1]
+    lua.execute("ah.items[818] = { { auctionID = 41, buyoutAmount = 60000, quantity = 1 } }")
+    ns.UI.Click(deal)
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", deal.itemKey)
+    assert deal.stage == "ready"
+    ns.UI.Click(deal)
+    g.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 41)
+    assert [e.kind for e in ledger()] == ["outside", "outside", "market"]
+
+
+def test_item_names(files):
+    """An item the game has not loaded yet is asked for, then redrawn with its name."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    g = lua.globals()
+    lua.execute(f"""MagpieAppData = {{ version = 2, generated = clock, region = "eu", houses = {{
+        [114] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}" }} }} }}""")
+    lua.execute("""asked, names, runTimers = {}, {}, true
+        C_Item.GetItemNameByID = function(id) return names[id] end
+        C_Item.RequestLoadItemDataByID = function(id) asked[#asked + 1] = id end""")
+    ns = load_addon(lua, files)
+    g.fire("ADDON_LOADED", "Magpie")
+    deal = ns.Deals.Evaluate(818, 60000)
+    assert ns.UI.Cells(deal).name == "item 818" and ns.ItemName(818) is None
+    assert list(g.asked.values()) == [818], "asked for once"
+    lua.execute("refreshes = 0; local real = ns.UI.Refresh; ns.UI.Refresh = function() refreshes = refreshes + 1 end")
+    g.fire("GET_ITEM_INFO_RECEIVED", 4306, True)
+    assert g.refreshes == 0, "an item nobody asked about redraws nothing"
+    lua.execute("names[818] = 'Tigerseye'")
+    g.fire("GET_ITEM_INFO_RECEIVED", 818, True)
+    assert g.refreshes == 1 and ns.UI.Cells(deal).name == "Tigerseye"
+    assert "[Tigerseye]" in ns.ItemLabel(818)
 
 
 def test_versions_and_sales(files):
@@ -1074,7 +1201,7 @@ def test_shop_and_auctions(files):
     assert ns.Ledger.Sold(74, 2589, 5, 50000) is True and ns.Ledger.SalesSummary().flips == 1
     g.slash("log")
     text = g.output()
-    assert "all: 2 sold, income 23g 75s 00c, real profit 13g 00s 00c on 1 bought through Magpie" in text, text
+    assert "all: 2 sold, income 23g 75s 00c, real profit 13g 00s 00c on 1 whose purchase was seen" in text, text
 
     # Profit tracker: a sale is matched to the oldest purchases still unsold.
     assert tuple(ns.Ledger.Holding()) == (0, 0)
@@ -1095,7 +1222,7 @@ def test_shop_and_auctions(files):
     assert [e.id for e in shown] == [76, 75, 74, 73], "newest first"
     assert "Linen Cloth x15  bought 4g 00s 00c, sold 14g 25s 00c after the cut, profit |cff40e040+10g 25s 00c|r" \
         == ns.Ledger.RowText(shown[1]), ns.Ledger.RowText(shown[1])
-    assert "not bought through Magpie" in ns.Ledger.RowText(shown[0])
+    assert "purchase not seen" in ns.Ledger.RowText(shown[0])
     status = ns.UI.StatusLine()
     assert "all |cff40e040+23g 25s 00c|r (2)" in status and "Holding 5 unsold, bought for 2g 00s 00c." in status, status
     assert ns.Ledger.ButtonLabel(shown[0]) is None
@@ -1378,6 +1505,8 @@ def main():
     test_scan_and_buy(files)
     test_going(files)
     test_auto_scan(files)
+    test_outside_purchases(files)
+    test_item_names(files)
     test_versions_and_sales(files)
     test_selling(files)
     test_polish(files)

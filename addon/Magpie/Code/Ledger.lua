@@ -1,4 +1,5 @@
--- A record of what was bought through Magpie, kept between sessions.
+-- A record of what was bought at the auction house, through Magpie or any
+-- other auction house window, kept between sessions.
 --
 -- It only writes to Magpie's own saved data. Each entry holds the time, the
 -- item, how many, what was paid, and what the price file said a unit was
@@ -28,6 +29,20 @@ function Ledger.Bought(deal)
     while #list > MAX_ENTRIES do table.remove(list, 1) end
 end
 
+-- Called when a purchase made in another auction house window (the game's
+-- own, or another addon's) has gone through. It counts as stock for the
+-- profit tracker, at what the price file says a unit is worth.
+function Ledger.BoughtOutside(itemID, quantity, cost)
+    local record = ns.Data.Get(itemID)
+    local list = entries()
+    list[#list + 1] = {
+        t = time(), itemID = itemID, quantity = quantity or 1,
+        cost = math.floor(cost + 0.5), value = record and record.marketValue or 0,
+        kind = "outside",
+    }
+    while #list > MAX_ENTRIES do table.remove(list, 1) end
+end
+
 -- What an entry should bring in if it sells at the value recorded for it.
 local function expected(entry)
     if entry.kind == "vendor" then return entry.value * entry.quantity end
@@ -39,7 +54,9 @@ function Ledger.Summary(seconds)
     local since = seconds and (time() - seconds) or 0
     local summary = { purchases = 0, units = 0, spent = 0, expected = 0 }
     for _, entry in ipairs(entries()) do
-        if entry.t >= since then
+        -- Purchases made elsewhere were not picked as deals, so they have
+        -- no expected profit to add up.
+        if entry.t >= since and entry.kind ~= "outside" then
             summary.purchases = summary.purchases + 1
             summary.units = summary.units + entry.quantity
             summary.spent = summary.spent + entry.cost
@@ -71,7 +88,7 @@ end
 
 -- Matches a sale to the oldest unsold purchases of the item and returns what
 -- those units cost. Returns nil, leaving the purchases alone, unless every
--- unit sold was bought through Magpie.
+-- unit sold was seen being bought.
 local function takeCost(itemID, quantity)
     local list, have = entries(), 0
     for _, entry in ipairs(list) do
@@ -150,10 +167,10 @@ local function signed(copper)
 end
 
 function Ledger.RowText(entry)
-    local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(entry.itemID)
+    local name = ns.ItemName(entry.itemID)
     local text = ("%s x%d  "):format(name or ("item " .. entry.itemID), entry.quantity)
     if not entry.cost then
-        return text .. ("sold for %s after the cut (not bought through Magpie)"):format(
+        return text .. ("sold for %s after the cut (purchase not seen)"):format(
             ns.FormatMoney(entry.net))
     end
     return text .. ("bought %s, sold %s after the cut, profit %s"):format(
@@ -168,7 +185,7 @@ function Ledger.StatusLine()
     local holding = units > 0 and (" Holding %d unsold, bought for %s."):format(
         units, ns.FormatMoney(cost)) or ""
     if all.sales == 0 then
-        return "No sales seen yet. Sales are noted when you open the Auctions tab." .. holding
+        return "No sales seen yet. Sales are noted whenever your auctions are listed, in any auction house window." .. holding
     end
     local today, week = Ledger.SalesSummary(86400), Ledger.SalesSummary(604800)
     return ("Flip profit: today %s (%d), 7 days %s (%d), all %s (%d).%s"):format(
@@ -183,13 +200,13 @@ end
 
 local function printSales()
     if Ledger.SalesSummary().sales == 0 then
-        print("  no sales recorded yet. Sales are noted when you open the Auctions tab.")
+        print("  no sales recorded yet. Sales are noted whenever your auctions are listed, in any auction house window.")
         return
     end
-    print("  sales seen on the Auctions tab (income is after the auction house's cut):")
+    print("  sales seen (income is after the auction house's cut):")
     for _, row in ipairs({ { "today", 86400 }, { "7 days", 604800 }, { "all", nil } }) do
         local s = Ledger.SalesSummary(row[2])
-        print(("  %s: %d sold, income %s, real profit %s on %d bought through Magpie"):format(
+        print(("  %s: %d sold, income %s, real profit %s on %d whose purchase was seen"):format(
             row[1], s.sales, ns.FormatMoney(s.income), ns.FormatMoney(s.profit), s.flips))
     end
 end

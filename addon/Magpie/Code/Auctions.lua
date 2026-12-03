@@ -105,7 +105,7 @@ local function timeText(seconds)
 end
 
 function Auctions.RowText(entry)
-    local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(entry.itemID)
+    local name = ns.ItemName(entry.itemID)
     local text = ("%s x%d  "):format(name or ("item " .. entry.itemID), entry.quantity)
     if entry.sold then
         return text .. ("sold for %s each, the gold is in your mailbox"):format(ns.FormatMoney(entry.unit))
