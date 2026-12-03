@@ -34,6 +34,54 @@ function Settings.Step(name, direction)
     return message
 end
 
+-- Sets a number setting from text typed into its box. Returns whether it
+-- was taken, and the sentence describing it.
+function Settings.Type(name, text)
+    local ok, message = ns.TypeOption(name, text)
+    Settings.Refresh()
+    return ok, message
+end
+
+-- A box showing a setting's value. Click it, type a new value and press Enter.
+local function valueBox(parent, item, x, y)
+    local box = CreateFrame("EditBox", nil, parent)
+    box:SetSize(118, LINE - 2)
+    box:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+    box:SetAutoFocus(false)
+    pcall(box.SetFontObject, box, "GameFontHighlightSmall")
+    if box.SetTextInsets then box:SetTextInsets(4, 4, 0, 0) end
+    local fill = box:CreateTexture(nil, "BACKGROUND")
+    fill:SetAllPoints()
+    fill:SetColorTexture(0.04, 0.05, 0.06, 1)
+    ns.Skin.Border(box)
+    local function show() box:SetText(item.show(ns.settings[item.key])) end
+    box:SetScript("OnEnterPressed", function()
+        local ok, message = Settings.Type(item.name, box:GetText())
+        if not ok and message then ns.Print(message) end
+        box:ClearFocus()
+        show()
+    end)
+    box:SetScript("OnEscapePressed", function()
+        box:ClearFocus()
+        show()
+    end)
+    box:SetScript("OnEditFocusGained", function()
+        if box.HighlightText then box:HighlightText() end
+    end)
+    box:SetScript("OnEnter", function()
+        if not GameTooltip then return end
+        pcall(function()
+            GameTooltip:SetOwner(box, "ANCHOR_RIGHT")
+            GameTooltip:AddLine(item.label)
+            GameTooltip:AddLine(item.help, 1, 1, 1, true)
+            GameTooltip:AddLine("Click, type a value and press Enter.", 0.6, 0.6, 0.6)
+            GameTooltip:Show()
+        end)
+    end)
+    box:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    return show
+end
+
 local function build()
     local rows = #ns.Options + #ns.Toggles + 2
     for _, section in ipairs(Settings.sections) do rows = rows + 1 + section.count() end
@@ -44,7 +92,7 @@ local function build()
     local y = -36
     for _, item in ipairs(ns.Options) do
         label(panel, item.label, 16, y - 4)
-        local value = label(panel, "", 190, y - 4, "accent")
+        local showValue = valueBox(panel, item, 204, y - 1)
         local less = ns.Skin.Button(panel, 26)
         less:SetPoint("TOPLEFT", panel, "TOPLEFT", WIDTH - 76, y)
         less:SetText("-")
@@ -53,9 +101,7 @@ local function build()
         more:SetPoint("TOPLEFT", panel, "TOPLEFT", WIDTH - 44, y)
         more:SetText("+")
         more:SetScript("OnClick", function() Settings.Step(item.name, 1) end)
-        refreshers[#refreshers + 1] = function()
-            value:SetText(item.show(ns.settings[item.key]))
-        end
+        refreshers[#refreshers + 1] = showValue
         y = y - LINE
     end
 

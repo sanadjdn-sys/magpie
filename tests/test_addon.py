@@ -513,10 +513,21 @@ def test_polish(files):
     # The menu's buttons change the same settings as the chat command.
     assert "discount is now 45%" in ns.Settings.Step("discount", 1)
     assert abs(settings.maxPriceRatio - 0.55) < 1e-9
-    assert "profit is now 50s 00c" in ns.Settings.Step("profit", -1)
-    for _ in range(5):
+    assert "profit is now 90s 00c" in ns.Settings.Step("profit", -1), "10 silver steps under 1g"
+    for _ in range(12):
         ns.Settings.Step("profit", -1)
     assert settings.minProfit == 0, "steps stop at the lowest allowed value"
+    # Typing a value: money in any of the usual spellings, and under 1g.
+    assert ns.ParseMoney("50s") == 5000 and ns.ParseMoney("1g 20s 5c") == 12005
+    assert ns.ParseMoney("0.5") == 5000 and ns.ParseMoney("2") == 20000 and ns.ParseMoney("75 copper") == 75
+    assert ns.ParseMoney("1g20s") == 12000 and ns.ParseMoney("lots") is None and ns.ParseMoney("5s x") is None
+    assert ns.Settings.Type("profit", "35s")[0] is True and settings.minProfit == 3500
+    assert ns.Settings.Type("spend", "80s")[0] is True and settings.maxSpendPerItem == 8000
+    assert ns.Settings.Type("spend", "0")[0] is False and settings.maxSpendPerItem == 8000
+    assert ns.Settings.Type("spend", "banana")[0] is False
+    assert ns.Settings.Type("discount", "55%")[0] is True and abs(settings.maxPriceRatio - 0.45) < 1e-9
+    assert ns.Settings.Type("spend", "50")[0] is True and settings.maxSpendPerItem == 500000
+    assert ns.Settings.Type("profit", "0")[0] is True and ns.Settings.Type("discount", "45")[0] is True
     assert ns.Settings.Flip("showMinimap") is False and ns.MinimapButton.Update() is False
     assert ns.Settings.Flip("showMinimap") is True
     ns.ResetOptions()
@@ -1083,7 +1094,7 @@ def main():
     g.slash("set profit 0.5")
     assert "profit is now 50s 00c" in g.output() and g.MagpieDB.settings.minProfit == 5000
     g.slash("set spend 0")
-    assert "spend needs a number from 1 to 1000000" in g.output()
+    assert "spend needs a number from 0.01 to 1000000" in g.output()
     g.slash("set spend lots")
     assert "needs a number" in g.output()
     g.slash("set colour 3")
