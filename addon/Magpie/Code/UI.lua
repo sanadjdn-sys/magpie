@@ -122,10 +122,14 @@ function UI.Cells(deal)
     if deal.stage == "failed" and deal.note then
         name = name .. " |cffff6060" .. deal.note .. "|r"
     end
+    -- After a check: the price it can really be sold for, when others are
+    -- listed under the usual price.
+    local usual = ns.ShortMoney(deal.reference)
+    if deal.rivals then usual = "|cffffb040" .. usual .. "|r" end
     return {
         name = name,
         price = ns.ShortMoney(deal.unitPrice),
-        reference = ns.ShortMoney(deal.reference),
+        reference = usual,
         discount = ("%d%%"):format(percent(deal.discount)),
         profit = "|cff40e040" .. ns.ShortMoney(deal.profit) .. "|r",
         sold = deal.kind == "vendor" and "" or soldText(deal.sold),
@@ -317,6 +321,10 @@ local function showTooltip(row)
         end
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("Left-click to see every listing of it on the Buy tab.", 0.6, 0.6, 0.6)
+        if mode == "deals" and row.deal.rivals then
+            GameTooltip:AddLine(("Others are listed at %s, so the profit assumes selling just under that, not at the usual %s."):format(
+                ns.FormatMoney(row.deal.rivals), ns.FormatMoney(row.deal.usual or row.deal.reference)), 1, 0.69, 0.25, true)
+        end
         if mode == "deals" then
             GameTooltip:AddLine("Right-click to never see this item again.", 0.6, 0.6, 0.6)
         elseif mode == "shop" then
