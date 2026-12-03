@@ -907,10 +907,11 @@ def test_shop_and_auctions(files):
     """)
     g.fire("AUCTION_HOUSE_SHOW")
     assert not ns.UI.IsShown(), "the game's Buy page stays in front until the Magpie tab is clicked"
+    lua.execute("firstTab = ns.UI.AuctionTab()")
     tab = ns.UI.AuctionTab()
     tabs = list(g.AuctionHouseFrame.Tabs.values())
-    assert tab and len(tabs) == 3 and tab.magpieIndex == 3, "added after the last tab"
-    assert lua.eval("AuctionHouseFrame.Tabs[3] == _G.MagpieAuctionHouseTab or AuctionHouseFrame.Tabs[3].magpieIndex == 3")
+    assert tab and len(tabs) == 2, "the game's own list of tabs is left alone"
+    assert lua.eval("ns.UI.AuctionTab().after == AuctionHouseFrame.Tabs[2]"), "after the last tab"
     tab.scripts.OnClick(tab)
     assert ns.UI.IsShown() and ns.UI.IsDocked(), "the Magpie tab opens it inside the auction house"
     browse = tabs[0]
@@ -921,7 +922,42 @@ def test_shop_and_auctions(files):
     g.fire("AUCTION_HOUSE_CLOSED")
     assert not ns.UI.IsShown() and not ns.UI.IsDocked()
     g.fire("AUCTION_HOUSE_SHOW")
-    assert not ns.UI.IsShown() and len(list(g.AuctionHouseFrame.Tabs.values())) == 3, "one tab only"
+    assert not ns.UI.IsShown() and lua.eval("ns.UI.AuctionTab() == firstTab"), "one tab only"
+
+    # Another addon's tabs sit in a frame of its own, further right. Magpie
+    # goes after the rightmost one and hides when one of them is clicked.
+    lua.execute("""
+        function AuctionHouseFrame:GetBottom() return 100 end
+        local function at(tab, left, right)
+            function tab:GetTop() return 102 end
+            function tab:GetLeft() return left end
+            function tab:GetRight() return right end
+            function tab:GetObjectType() return "Button" end
+            function tab:HookScript(what, fn) self.scripts[what] = fn end
+        end
+        at(AuctionHouseFrame.Tabs[1], 20, 80)
+        at(AuctionHouseFrame.Tabs[2], 85, 150)
+        otherRoot = CreateFrame("Frame")
+        function otherRoot:GetObjectType() return "Frame" end
+        otherTab = CreateFrame("Button")
+        at(otherTab, 155, 260)
+        tallButton = CreateFrame("Button")
+        at(tallButton, 600, 700)
+        function tallButton:GetTop() return 400 end
+        function otherRoot:GetChildren() return otherTab end
+        function AuctionHouseFrame:GetChildren() return AuctionHouseFrame.Tabs[1], AuctionHouseFrame.Tabs[2], otherRoot, tallButton end
+        anchors = {}
+        local magpieTab = ns.UI.AuctionTab()
+        function magpieTab:SetPoint(point, to, toPoint, x, y) anchors[#anchors + 1] = { to = to, x = x } end
+    """)
+    g.fire("AUCTION_HOUSE_CLOSED")
+    g.fire("AUCTION_HOUSE_SHOW")
+    assert lua.eval("ns.UI.AuctionTab().after == otherTab"), "after the other addon's tab, not on top of it"
+    assert lua.eval("anchors[#anchors].to == otherTab and anchors[#anchors].x == 5"), "with the game's own gap"
+    tab.scripts.OnClick(tab)
+    assert ns.UI.IsShown()
+    g.otherTab.scripts.OnClick(g.otherTab)
+    assert not ns.UI.IsShown(), "the other addon's tab takes the page back"
     g.fire("AUCTION_HOUSE_CLOSED")
     assert not ns.UI.IsShown() and not ns.UI.IsDocked()
     lua.execute("AuctionHouseFrame.shown = false")
