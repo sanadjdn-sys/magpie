@@ -60,7 +60,7 @@ function Buy.Check(deal)
     deal.stage, deal.note = "checking", nil
     -- A check starts again from the usual price, not from what the last
     -- check found others listing at.
-    deal.usual = deal.usual or deal.reference
+    deal.usual = deal.usual or deal.average or deal.reference
     deal.reference, deal.rivals = deal.usual, nil
     refresh()
     return true
@@ -72,6 +72,7 @@ end
 -- Returns nil when that leaves too little profit.
 local function resale(deal, rivalPrice, unit, quantity, settings)
     local price = deal.reference
+    deal.now = rivalPrice -- the live price replaces the price file's
     if rivalPrice and rivalPrice - 1 < price then price = rivalPrice - 1 end
     local profit = (ns.Deals.NetSale(price, settings) - unit) * quantity
     if profit < settings.minProfit then return nil end
@@ -120,7 +121,7 @@ local function onItemResults(itemKey)
         return refresh()
     end
     local fresh, reason = ns.Deals.Evaluate(deal.itemID, best.unit, best.quantity,
-        deal.kind == "vendor" and deal.reference or nil, nil, deal.itemKey.itemSuffix)
+        deal.kind == "vendor" and deal.reference or nil, nil, deal.itemKey.itemSuffix, true)
     if not fresh then return fail(deal, "gone (" .. tostring(reason) .. ")") end
     if fresh.kind == "market" then
         -- The next listing up is what this one would have to be sold under.

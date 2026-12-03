@@ -160,6 +160,44 @@ def reduce_snapshot(rows):
     return reduced
 
 
+def going_values(rows):
+    """{item id: what the item is going for right now, next to its cheapest listing}.
+
+    The cheapest listing is the one a flipper would buy, so it is set aside.
+    The going price is the 15% point of the stock that is left: the price
+    the bought item would have to be listed under to sell. Items with no
+    other listing are left out.
+    """
+    listings = {}
+    for row in rows:
+        item = row.get("item")
+        item_id = item.get("id") if isinstance(item, dict) else None
+        price = unit_price(row)
+        if not isinstance(item_id, int) or price is None:
+            continue
+        listings.setdefault(item_id, []).append((price, row.get("quantity") or 1))
+
+    going = {}
+    for item_id, offers in listings.items():
+        offers.sort()
+        rest = offers[1:]
+        if not rest:
+            continue
+        threshold = sum(quantity for _, quantity in rest) * LOW_QUANTILE
+        running = 0
+        for price, quantity in rest:
+            running += quantity
+            if running >= threshold:
+                going[item_id] = price
+                break
+    return going
+
+
+def encode_going(going):
+    """"id,price;" per item that has more than one listing right now."""
+    return ";".join(f"{item_id},{going[item_id]}" for item_id in sorted(going, key=int))
+
+
 def census(rows, counter):
     """Counts which fields item objects carry, to learn the real data shape."""
     for row in rows:
@@ -467,6 +505,7 @@ def write_appdata(data_dir, houses):
         "-- Price data comes from Blizzard's Game Data API. Magpie is not affiliated with or endorsed by Blizzard.",
         "-- Prices are in copper. Item fields: id,marketValue,days,min,low,quantity,hours",
         "-- versions: the same fields per gear version, keyed id:bonus. sales: id,units sold per day x10.",
+        "-- going: id,price the other current listings sit at (items with more than one listing).",
         "MagpieAppData = {",
         f"  version = {APPDATA_VERSION},",
         f"  generated = {int(time.time())},",
@@ -483,6 +522,7 @@ def write_appdata(data_dir, houses):
             f'      items = "{info["items"]}",',
             f'      versions = "{info.get("versions", "")}",',
             f'      sales = "{info.get("sales", "")}",',
+            f'      going = "{info.get("going", "")}",',
             "    },",
         ]
     lines += ["  },", "}", ""]
@@ -583,6 +623,7 @@ def collect(data_dir, dry_run):
             "items": encode_items(market, latest),
             "versions": encode_versions(market, latest),
             "sales": encode_sales(rates),
+            "going": encode_going(going_values(item_rows + commodity_rows)),
         }
         extras.append(f"House {house}: {len(market) - plain:,} gear versions priced, "
                       f"sell speed known for {len(rates):,} items, sold prices for {len(sold):,}.")

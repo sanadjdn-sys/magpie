@@ -16,11 +16,12 @@ local BUTTON_WIDTH = 120
 
 -- The columns of the deals list. `width` is in pixels.
 local COLUMNS = {
-    { key = "name", title = "Item", width = 262, align = "LEFT" },
-    { key = "price", title = "Price", width = 66, align = "RIGHT" },
-    { key = "reference", title = "Usual", width = 66, align = "RIGHT" },
+    { key = "name", title = "Item", width = 214, align = "LEFT" },
+    { key = "price", title = "Price", width = 64, align = "RIGHT" },
+    { key = "now", title = "Now", width = 64, align = "RIGHT" },
+    { key = "average", title = "5-day", width = 64, align = "RIGHT" },
     { key = "discount", title = "Off", width = 38, align = "RIGHT" },
-    { key = "profit", title = "Profit", width = 66, align = "RIGHT" },
+    { key = "profit", title = "Profit", width = 64, align = "RIGHT" },
     { key = "sold", title = "Sells/day", width = 58, align = "RIGHT" },
 }
 UI.Columns = COLUMNS
@@ -122,14 +123,16 @@ function UI.Cells(deal)
     if deal.stage == "failed" and deal.note then
         name = name .. " |cffff6060" .. deal.note .. "|r"
     end
-    -- After a check: the price it can really be sold for, when others are
-    -- listed under the usual price.
-    local usual = ns.ShortMoney(deal.reference)
-    if deal.rivals then usual = "|cffffb040" .. usual .. "|r" end
+    -- Now: what the other listings sit at, from the hourly price file and
+    -- then from the live listings once checked. Amber when a check found
+    -- them under the 5-day average. A dash when nothing else is listed.
+    local now = deal.now and ns.ShortMoney(deal.now) or "-"
+    if deal.rivals then now = "|cffffb040" .. now .. "|r" end
     return {
         name = name,
         price = ns.ShortMoney(deal.unitPrice),
-        reference = usual,
+        now = now,
+        average = ns.ShortMoney(deal.average or deal.usual or deal.reference),
         discount = ("%d%%"):format(percent(deal.discount)),
         profit = "|cff40e040" .. ns.ShortMoney(deal.profit) .. "|r",
         sold = deal.kind == "vendor" and "" or soldText(deal.sold),
@@ -147,6 +150,7 @@ end
 local function sortValue(deal, key)
     if key == "name" then return itemName(deal.itemID):lower() end
     if key == "price" then return deal.unitPrice end
+    if key == "average" then return deal.average or deal.usual or deal.reference or -1 end
     return deal[key] or -1
 end
 
@@ -322,7 +326,7 @@ local function showTooltip(row)
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("Left-click to see every listing of it on the Buy tab.", 0.6, 0.6, 0.6)
         if mode == "deals" and row.deal.rivals then
-            GameTooltip:AddLine(("Others are listed at %s, so the profit assumes selling just under that, not at the usual %s."):format(
+            GameTooltip:AddLine(("Others are listed at %s, so the profit assumes selling just under that, not at the 5-day average of %s."):format(
                 ns.FormatMoney(row.deal.rivals), ns.FormatMoney(row.deal.usual or row.deal.reference)), 1, 0.69, 0.25, true)
         end
         if mode == "deals" then

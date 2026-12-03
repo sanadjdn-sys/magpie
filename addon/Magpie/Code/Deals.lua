@@ -19,8 +19,10 @@ end
 --   quantity    units in the listing (default 1)
 --   vendorPrice what a vendor pays per unit, if known
 --   version     the suffix id of random-stat gear, when the listing has one
+--   live        true when the caller has the live listings and prices the
+--               resale against those itself, so the price file's are ignored
 -- Returns a deal table, or nil and a short reason.
-function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, version)
+function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, version, live)
     settings = settings or ns.settings
     quantity = quantity or 1
     if not unitPrice or unitPrice <= 0 then return nil, "no buyout" end
@@ -64,10 +66,18 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
     local sold = ns.Data.SoldPerDay(itemID)
     if sold == nil and ns.Data.HasSales() then sold = 0 end -- measured, and none left the house
 
-    local ratio = unitPrice / record.marketValue
+    -- What it can be sold for. With other listings up, that is what they
+    -- sit at now; the 5-day average only when that is lower, so one
+    -- overpriced listing cannot invent a profit. With nothing else listed
+    -- the 5-day average is all there is to go on.
+    local average = record.marketValue
+    local now = not live and not record.exact and record.going and record.going > 0 and record.going or nil
+    local reference = now and now < average and now or average
+
+    local ratio = unitPrice / reference
     if ratio > settings.maxPriceRatio then return nil, "not cheap enough" end
 
-    local profit = (Deals.NetSale(record.marketValue, settings) - unitPrice) * quantity
+    local profit = (Deals.NetSale(reference, settings) - unitPrice) * quantity
     if profit < settings.minProfit then return nil, "profit too small" end
 
     -- Cheap, but hardly anyone buys it: left out, and counted by the scan.
@@ -78,7 +88,7 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
     local confidence = math.min(1, record.days / 5)
     return {
         kind = "market", itemID = itemID, unitPrice = unitPrice, quantity = quantity,
-        cost = cost, reference = record.marketValue, profit = profit,
+        cost = cost, reference = reference, average = average, now = now, profit = profit,
         discount = 1 - ratio, days = record.days, hours = record.hours,
         score = profit * confidence, sold = sold, exact = record.exact,
     }

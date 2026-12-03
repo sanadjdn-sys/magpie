@@ -230,8 +230,8 @@ def test_scan_and_buy(files):
     ns.UI.Click(first)
     g.fire("ITEM_SEARCH_RESULTS_UPDATED", first.itemKey)
     assert first.stage == "ready" and first.rivals == 90000 and first.reference == 89999
-    assert first.profit == int(89999 * 0.95) - 60000 and first.usual == 200000
-    assert "|cffffb040" in ns.UI.Cells(first).reference, "the lowered price is marked"
+    assert first.profit == int(89999 * 0.95) - 60000 and first.usual == 200000 and first.now == 90000
+    assert "|cffffb040" in ns.UI.Cells(first).now, "the lowered price is marked"
     lua.execute("ah.items[818][2].buyoutAmount = 62000")
     assert ns.Buy.Check(first) is True
     assert first.reference == 200000 and first.rivals is None, "each check starts from the usual price"
@@ -368,6 +368,41 @@ def test_scan_and_buy(files):
     assert not ns.Scanner.IsScanning() and not ns.UI.IsShown()
     assert "scan stopped: auction house closed" in g.output()
     assert ns.Buy.Active() is None
+
+
+def test_going(files):
+    """With other listings up, a deal is judged against what they sit at now."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    g = lua.globals()
+    lua.execute("""MagpieAppData = { version = 2, generated = clock, region = "eu", houses = {
+        [114] = { snapshot = clock - 1800, days = 14, count = 4,
+            items = "1,169000,14,50000,113000,35,300;2,169000,14,100000,113000,35,300;"
+                .. "3,100000,14,30000,30000,2,300;4,100000,14,30000,30000,1,300",
+            going = "1,113000;2,113000;3,900000;77,5" } } }""")
+    ns = load_addon(lua, files)
+    g.fire("ADDON_LOADED", "Magpie")
+    assert ns.Data.Get(1).going == 113000 and ns.Data.Get(4).going is None
+
+    # 29 others at 11g 30s: profit is counted against that, not the 16g 90s average.
+    deal = ns.Deals.Evaluate(1, 50000)
+    assert deal.reference == 113000 and deal.average == 169000 and deal.now == 113000
+    assert deal.profit == int(113000 * 0.95) - 50000
+    assert abs(deal.discount - (1 - 50000 / 113000)) < 1e-9
+    cells = ns.UI.Cells(deal)
+    assert cells.now == "11g 30s" and cells.average == "16g 90s"
+
+    # Cheap against the average but not against the others: not a deal.
+    assert ns.Deals.Evaluate(2, 100000)[1] == "not cheap enough"
+    # The others are dearer than the average: the average stands.
+    dear = ns.Deals.Evaluate(3, 30000)
+    assert dear.reference == 100000 and dear.now == 900000 and dear.average == 100000
+    # Nothing else listed: the average, and a dash in the Now column.
+    alone = ns.Deals.Evaluate(4, 30000)
+    assert alone.reference == 100000 and alone.now is None and ns.UI.Cells(alone).now == "-"
+    # A live check prices against the live listings instead.
+    assert ns.Deals.Evaluate(2, 100000, 1, None, None, None, True).reference == 169000
+    assert [d.itemID for d in ns.Deals.FromPriceFile().values()] == [3, 4, 1]
 
 
 def test_versions_and_sales(files):
@@ -513,7 +548,7 @@ def test_layout(files):
     row_height = int(re.search(r"local ROW_HEIGHT = (\d+)", source).group(1))
     columns_end = 12 + row_height + 2 + sum(widths) + 6 * (len(widths) - 1)
     button_start = 12 + (width - 24 - scroll - 6) - button
-    assert len(widths) == 6 and columns_end + 6 <= button_start, (columns_end, button_start)
+    assert len(widths) == 7 and columns_end + 6 <= button_start, (columns_end, button_start)
 
 
 def test_polish(files):
@@ -688,7 +723,7 @@ def test_polish(files):
     # Columns, quality colour and click-to-sort.
     cells = ns.UI.Cells(ns.Scanner.Deals()[2])
     assert cells.name == "|cff1eff00Linen Cloth|r" and cells.price == "4g 00s"
-    assert cells.reference == "10g 00s" and cells.discount == "60%" and cells.sold == "50"
+    assert cells.average == "10g 00s" and cells.now == "-" and cells.discount == "60%" and cells.sold == "50"
     assert cells.profit == "|cff40e040" + "5g 50s" + "|r"
     assert ns.ShortMoney(123456) == "12g 34s" and ns.ShortMoney(250) == "2s 50c" and ns.ShortMoney(7) == "7c"
     order = lambda: [d.itemID for d in ns.Scanner.Deals().values()]
@@ -1251,6 +1286,7 @@ def main():
     assert ns.Data.SoldPerDay(2589) == 3.3 and ns.Data.SoldPerDay(818) is None
 
     test_scan_and_buy(files)
+    test_going(files)
     test_versions_and_sales(files)
     test_selling(files)
     test_polish(files)
