@@ -112,6 +112,29 @@ def main():
     assert rates == {"50": 6.0, "60": 1.0}, rates
     assert collector.encode_sales(rates) == "50,60;60,10"
 
+    # Sold prices: what listings that left the house were asking.
+    priced = collector.index_rows([
+        {"id": 1, "item": {"id": 50}, "quantity": 1, "buyout": 8000, "time_left": "VERY_LONG"},
+        {"id": 2, "item": {"id": 50}, "quantity": 1, "buyout": 7000, "time_left": "VERY_LONG"},
+        {"id": 3, "item": {"id": 50}, "quantity": 1, "buyout": 13000, "time_left": "VERY_LONG"},
+        {"id": 4, "item": {"id": 60}, "quantity": 200, "unit_price": 40, "time_left": "LONG"},
+        {"id": 5, "item": {"id": 70}, "quantity": 1, "bid": 5, "time_left": "LONG"},   # no buyout
+    ])
+    assert priced["1"] == [50, 1, 3, 8000] and priced["5"] == [70, 1, 2]
+    later = collector.index_rows([
+        {"id": 3, "item": {"id": 50}, "quantity": 1, "buyout": 13000, "time_left": "VERY_LONG"},
+        {"id": 4, "item": {"id": 60}, "quantity": 150, "unit_price": 40, "time_left": "LONG"},
+    ])
+    assert sorted(collector.gone(priced, later, 3600), key=str) == sorted(
+        [(50, 1, 8000), (50, 1, 7000), (60, 50, 40), (70, 1, None)], key=str)
+    assert collector.gone({"9": [50, 1, 3]}, {}, 3600) == [(50, 1, None)], "rows saved before prices were kept"
+    day = {"hours": 30, "items": {}, "prices": {"50": {"8000": 1, "7000": 2}, "60": {"40": 2}, "80": {"900": 5}}}
+    sold = collector.sold_values({"2026-12-03": day, "2026-12-02": {"hours": 1, "items": {}}})
+    assert sold == {"50": 7000, "80": 900}, "60 has too few units to trust"
+    market = {"50": (13000, 2, 11), "80": (500, 2, 11), "90": (100, 1, 1)}
+    assert collector.apply_sold(market, sold) == {"50": (7000, 2, 11), "80": (500, 2, 11), "90": (100, 1, 1)}, \
+        "a sold price lowers a value and never raises one"
+
     with tempfile.TemporaryDirectory() as data:
         # Day 1: three snapshots, one of them a fat-finger low price.
         for hour, price in enumerate([1000, 1000, 10]):
@@ -123,9 +146,9 @@ def main():
 
         # Sales were compared across the two gaps; identical listings sell nothing.
         sold = collector.read_gz(os.path.join(data, "sales", "113.json.gz"), {})
-        assert sold == {"2026-12-02": {"hours": 2.0, "items": {}}}, sold
+        assert sold == {"2026-12-02": {"hours": 2.0, "items": {}, "prices": {}}}, sold
         seen = collector.read_gz(os.path.join(data, "seen", "113.json.gz"), {})
-        assert seen["stamp"] == BASE + 7200 and seen["rows"]["4"] == [2589, 1, 2]
+        assert seen["stamp"] == BASE + 7200 and seen["rows"]["4"][:3] == [2589, 1, 2]
 
         # Same snapshot again: nothing new is recorded.
         assert collector.collect(data, False) == 0

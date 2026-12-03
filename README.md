@@ -58,7 +58,7 @@ daily values. The result is published on the `data` branch:
 - `seen/` and `sales/` hold the last snapshot's auction ids and the units
   that left the house per day, which give the sell speed.
 - `AppData.lua` is the file the addon loads. Per item it holds a market value
-  (the median of the last 5 daily values), the days and hourly snapshots of
+  (the median of the last 5 daily values, lowered to the middle price that listings actually left the house at once 3 units have been seen going), the days and hourly snapshots of
   data behind it, and the latest lowest price, low-end price and quantity. Prices are in copper.
 - `daily/` and `hours/` hold the history the next run builds on.
 
