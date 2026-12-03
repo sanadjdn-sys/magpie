@@ -43,9 +43,9 @@ function Settings.Type(name, text)
 end
 
 -- A box showing a setting's value. Click it, type a new value and press Enter.
-local function valueBox(parent, item, x, y)
+local function valueBox(parent, item, x, y, width)
     local box = CreateFrame("EditBox", nil, parent)
-    box:SetSize(118, LINE - 2)
+    box:SetSize(width or 118, LINE - 2)
     box:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
     box:SetAutoFocus(false)
     pcall(box.SetFontObject, box, "GameFontHighlightSmall")
@@ -82,6 +82,43 @@ local function valueBox(parent, item, x, y)
     return show
 end
 
+-- A slider for a setting, beside its box. Dragging it sets the value.
+Settings.sliders = {}
+local function valueSlider(parent, item, x, y, width)
+    local slider = CreateFrame("Slider", nil, parent)
+    slider:SetOrientation("HORIZONTAL")
+    slider:SetSize(width, LINE - 6)
+    slider:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y - 2)
+    slider:SetMinMaxValues(item.low, item.high)
+    slider:SetValueStep(item.step)
+    if slider.SetObeyStepOnDrag then slider:SetObeyStepOnDrag(true) end
+    local track = slider:CreateTexture(nil, "BACKGROUND")
+    track:SetPoint("LEFT", slider, "LEFT", 0, 0)
+    track:SetPoint("RIGHT", slider, "RIGHT", 0, 0)
+    track:SetHeight(4)
+    track:SetColorTexture(0.12, 0.14, 0.17, 1)
+    local thumb = slider:CreateTexture(nil, "OVERLAY")
+    thumb:SetColorTexture(0.18, 0.72, 0.80, 1)
+    thumb:SetSize(8, LINE - 6)
+    slider:SetThumbTexture(thumb)
+    local setting = false -- true while the menu itself is moving the slider
+    slider:SetScript("OnValueChanged", function(_, value)
+        if setting then return end
+        local typed = math.floor((tonumber(value) or 0) / item.step + 0.5) * item.step
+        typed = math.max(item.low, math.min(item.high, typed))
+        if item.store(typed) ~= ns.settings[item.key] then
+            ns.SetOption(item.name, typed)
+            Settings.Refresh()
+        end
+    end)
+    Settings.sliders[item.name] = slider
+    return function()
+        setting = true
+        slider:SetValue(math.max(item.low, math.min(item.high, item.read(ns.settings[item.key]))))
+        setting = false
+    end
+end
+
 local function build()
     local rows = #ns.Options + #ns.Toggles + 2
     for _, section in ipairs(Settings.sections) do rows = rows + 1 + section.count() end
@@ -92,16 +129,21 @@ local function build()
     local y = -36
     for _, item in ipairs(ns.Options) do
         label(panel, item.label, 16, y - 4)
-        local showValue = valueBox(panel, item, 204, y - 1)
-        local less = ns.Skin.Button(panel, 26)
-        less:SetPoint("TOPLEFT", panel, "TOPLEFT", WIDTH - 76, y)
-        less:SetText("-")
-        less:SetScript("OnClick", function() Settings.Step(item.name, -1) end)
-        local more = ns.Skin.Button(panel, 26)
-        more:SetPoint("TOPLEFT", panel, "TOPLEFT", WIDTH - 44, y)
-        more:SetText("+")
-        more:SetScript("OnClick", function() Settings.Step(item.name, 1) end)
-        refreshers[#refreshers + 1] = showValue
+        if item.slider then
+            -- A small box for the number, and a slider where the buttons would be.
+            refreshers[#refreshers + 1] = valueBox(panel, item, 204, y - 1, 46)
+            refreshers[#refreshers + 1] = valueSlider(panel, item, 258, y - 1, WIDTH - 258 - 18)
+        else
+            refreshers[#refreshers + 1] = valueBox(panel, item, 204, y - 1)
+            local less = ns.Skin.Button(panel, 26)
+            less:SetPoint("TOPLEFT", panel, "TOPLEFT", WIDTH - 76, y)
+            less:SetText("-")
+            less:SetScript("OnClick", function() Settings.Step(item.name, -1) end)
+            local more = ns.Skin.Button(panel, 26)
+            more:SetPoint("TOPLEFT", panel, "TOPLEFT", WIDTH - 44, y)
+            more:SetText("+")
+            more:SetScript("OnClick", function() Settings.Step(item.name, 1) end)
+        end
         y = y - LINE
     end
 

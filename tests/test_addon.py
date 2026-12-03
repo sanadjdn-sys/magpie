@@ -528,6 +528,15 @@ def test_polish(files):
     assert ns.Settings.Type("discount", "55%")[0] is True and abs(settings.maxPriceRatio - 0.45) < 1e-9
     assert ns.Settings.Type("spend", "50")[0] is True and settings.maxSpendPerItem == 500000
     assert ns.Settings.Type("profit", "0")[0] is True and ns.Settings.Type("discount", "45")[0] is True
+    # Fewest sales a day: a slider from 0 to 50 in tenths, and a box.
+    slider = ns.Settings.sliders.sales
+    slider.scripts.OnValueChanged(slider, 2.34)
+    assert abs(settings.minSalesPerDay - 2.3) < 1e-9
+    slider.scripts.OnValueChanged(slider, 80)
+    assert settings.minSalesPerDay == 50
+    assert ns.Settings.Type("sales", "50.1")[0] is False and ns.Settings.Type("sales", "0.3")[0] is True
+    assert settings.minSalesPerDay == 0.3
+    assert ns.Settings.sliders.profit is None, "only the sales setting has a slider"
     assert ns.Settings.Flip("showMinimap") is False and ns.MinimapButton.Update() is False
     assert ns.Settings.Flip("showMinimap") is True
     ns.ResetOptions()
