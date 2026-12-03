@@ -984,6 +984,23 @@ def test_shop_and_auctions(files):
     assert ns.UI.IsShown()
     g.otherTab.scripts.OnClick(g.otherTab)
     assert not ns.UI.IsShown(), "the other addon's tab takes the page back"
+    # A left-click on a row searches the game's own Buy page for that item.
+    lua.execute("""
+        searches, modes = {}, {}
+        AuctionHouseFrameDisplayMode = { Buy = "buy" }
+        function AuctionHouseFrame:SetDisplayMode(mode) modes[#modes + 1] = mode end
+        AuctionHouseFrame.SearchBar = { text = "" }
+        function AuctionHouseFrame.SearchBar:SetSearchText(text) self.text = text end
+        function AuctionHouseFrame.SearchBar:StartSearch() searches[#searches + 1] = self.text end
+    """)
+    tab.scripts.OnClick(tab)
+    assert ns.UI.IsShown()
+    bought = count("StartCommoditiesPurchase") + count("PlaceBid")
+    assert ns.UI.Browse(lua.eval("{ itemID = 2589 }")) is True
+    assert list(g.searches.values()) == ["Linen Cloth"] and list(g.modes.values()) == ["buy"]
+    assert not ns.UI.IsShown(), "Magpie steps aside for the Buy page"
+    assert count("StartCommoditiesPurchase") + count("PlaceBid") == bought, "it only searches"
+    assert ns.UI.Browse(lua.eval("{ itemID = 424242 }"))[1].startswith("the game has not sent")
     g.fire("AUCTION_HOUSE_CLOSED")
     assert not ns.UI.IsShown() and not ns.UI.IsDocked()
     lua.execute("AuctionHouseFrame.shown = false")
