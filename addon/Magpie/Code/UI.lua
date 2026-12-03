@@ -665,6 +665,8 @@ local function onOtherTab()
     end
 end
 
+local tabHolder -- a frame of Magpie's own that its tab is made inside
+
 -- Every tab hanging under the auction house: the game's own, and those other
 -- addons add (Auctionator keeps its tabs in a frame of its own, so the
 -- game's list alone misses them). Found by where they sit on screen.
@@ -684,7 +686,7 @@ local function bottomTabs(frame)
     local function look(parent, depth)
         if not parent.GetChildren then return end
         for _, child in ipairs({ parent:GetChildren() }) do
-            if child ~= window and child ~= ahTab and child.IsShown and child:IsShown() then
+            if child ~= window and child ~= ahTab and child ~= tabHolder and child.IsShown and child:IsShown() then
                 local kind = child.GetObjectType and child:GetObjectType()
                 local top = child.GetTop and child:GetTop()
                 if kind == "Button" then
@@ -727,13 +729,27 @@ local function placeTab(frame)
         local right, left = own[1]:GetRight(), own[2]:GetLeft()
         if type(right) == "number" and type(left) == "number" then gap = left - right end
     end
+    -- The tab is fixed to the auction house itself at the spot worked out
+    -- above, never to another tab. Other addons fix their tabs to one
+    -- another, and joining that chain can make every tab in it vanish.
+    local x, y = 20, 2
+    local left, bottom = frame.GetLeft and frame:GetLeft(), frame.GetBottom and frame:GetBottom()
+    local top = last and last.GetTop and last:GetTop()
+    if edge and type(left) == "number" then x = edge - left + gap end
+    if type(top) == "number" and type(bottom) == "number" then y = top - bottom end
     ahTab:ClearAllPoints()
-    if last then
-        ahTab:SetPoint("LEFT", last, "RIGHT", gap, 0)
-    else
-        ahTab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 20, 2)
+    ahTab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", x, y)
+    ahTab.after, ahTab.x, ahTab.y = last, x, y
+end
+
+-- The game's tab template adds every tab made from it to the auction
+-- house's own list of tabs. Magpie's tab must not be in that list: the game
+-- and other addons take its last entry to be one of the game's tabs.
+local function leaveGameTabs(frame, tab)
+    if type(frame.Tabs) ~= "table" then return end
+    for index = #frame.Tabs, 1, -1 do
+        if frame.Tabs[index] == tab then table.remove(frame.Tabs, index) end
     end
-    ahTab.after = last
 end
 
 -- A "Magpie" tab under the auction house, made from the game's own tab
@@ -743,9 +759,13 @@ local function addTab(frame)
         local tab
         for _, template in ipairs({ "AuctionHouseFrameTabTemplate", "PanelTabButtonTemplate",
             "CharacterFrameTabTemplate", "CharacterFrameTabButtonTemplate" }) do
-            local ok, made = pcall(CreateFrame, "Button", nil, frame, template)
+            -- Made inside a holder of Magpie's own, so the template adds it to
+            -- the holder's list of tabs and not the auction house's.
+            tabHolder = tabHolder or CreateFrame("Frame", nil, frame)
+            local ok, made = pcall(CreateFrame, "Button", nil, tabHolder, template)
             if ok and made then
                 tab = made
+                leaveGameTabs(frame, tab)
                 break
             end
         end
@@ -764,6 +784,7 @@ local function addTab(frame)
         end)
         ahTab = tab
     end
+    leaveGameTabs(frame, ahTab)
     ahTab:Show()
     placeTab(frame)
     if C_Timer and C_Timer.After then

@@ -946,14 +946,20 @@ def test_shop_and_auctions(files):
         function tallButton:GetTop() return 400 end
         function otherRoot:GetChildren() return otherTab end
         function AuctionHouseFrame:GetChildren() return AuctionHouseFrame.Tabs[1], AuctionHouseFrame.Tabs[2], otherRoot, tallButton end
+        function AuctionHouseFrame:GetLeft() return 10 end
         anchors = {}
         local magpieTab = ns.UI.AuctionTab()
-        function magpieTab:SetPoint(point, to, toPoint, x, y) anchors[#anchors + 1] = { to = to, x = x } end
+        function magpieTab:SetPoint(point, to, toPoint, x, y) anchors[#anchors + 1] = { to = to, x = x, y = y } end
+        -- The game's template puts a new tab in the auction house's list.
+        AuctionHouseFrame.Tabs[3] = magpieTab
     """)
     g.fire("AUCTION_HOUSE_CLOSED")
     g.fire("AUCTION_HOUSE_SHOW")
     assert lua.eval("ns.UI.AuctionTab().after == otherTab"), "after the other addon's tab, not on top of it"
-    assert lua.eval("anchors[#anchors].to == otherTab and anchors[#anchors].x == 5"), "with the game's own gap"
+    last = lua.eval("anchors[#anchors]")
+    assert lua.eval("anchors[#anchors].to == AuctionHouseFrame"), "fixed to the auction house, never to another tab"
+    assert (last.x, last.y) == (260 - 10 + 5, 2), "just right of the last tab, with the game's own gap"
+    assert len(list(g.AuctionHouseFrame.Tabs.values())) == 2, "taken back out of the game's list of tabs"
     tab.scripts.OnClick(tab)
     assert ns.UI.IsShown()
     g.otherTab.scripts.OnClick(g.otherTab)
