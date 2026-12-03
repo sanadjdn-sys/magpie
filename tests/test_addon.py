@@ -405,6 +405,87 @@ def test_going(files):
     assert [d.itemID for d in ns.Deals.FromPriceFile().values()] == [3, 4, 1]
 
 
+def test_auto_scan(files):
+    """The auto-scan setting: paced, quiet, and only while the Deals tab is up."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    g = lua.globals()
+    lua.execute(f"""MagpieAppData = {{ version = 2, generated = clock, region = "eu", houses = {{
+        [114] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}" }} }} }}""")
+    ns = load_addon(lua, files)
+    g.fire("ADDON_LOADED", "Magpie")
+    count = lambda name: len(list(g.calls(name).values()))
+    settings = ns.settings
+    assert settings.autoScan is False, "off unless the player turns it on"
+    settings.dockInAuctionHouse = False
+    lua.execute("""ah.browse = {
+        { itemKey = { itemID = 2589, itemLevel = 1, itemSuffix = 0 }, minPrice = 40000, totalQuantity = 3 },
+    }""")
+
+    def finish():
+        for _ in range(3):
+            g.page()
+        assert not ns.Scanner.IsScanning()
+
+    g.fire("AUCTION_HOUSE_SHOW")
+    pulse = lua.eval("function() for _, f in ipairs(frames) do if rawget(f, 'autoScan') == true then return f end end end")()
+    pulse.scripts.OnUpdate(pulse, 1.5)
+    assert count("SendBrowseQuery") == 0, "nothing scans while the setting is off"
+    settings.autoScan = True
+    assert ns.UI.AutoScan() is True and count("SendBrowseQuery") == 1
+    assert ns.UI.AutoScan() is False, "one scan at a time"
+    g.output()
+    finish()
+    text = g.output()
+    assert "auto-scan: 1 new deals" in text and "scan finished" not in text, text
+
+    # A pause between scans, then the next one. The same deals stay quiet.
+    assert ns.UI.AutoScan() is False
+    lua.execute(f"clock = clock + {int(ns.Scanner.AUTO_PAUSE) - 1}")
+    assert ns.UI.AutoScan() is False
+    lua.execute("clock = clock + 1")
+    pulse.scripts.OnUpdate(pulse, 0.4)
+    assert count("SendBrowseQuery") == 1, "the window checks once a second"
+    pulse.scripts.OnUpdate(pulse, 0.7)
+    assert count("SendBrowseQuery") == 2
+    finish()
+    assert "auto-scan" not in g.output()
+
+    # Not while a deal is being checked or bought, away from the keyboard,
+    # on another tab, with the window hidden or the auction house closed.
+    lua.execute("clock = clock + 600")
+    deal = ns.Scanner.Deals()[1]
+    lua.execute("ah.items[2589] = { { auctionID = 5, buyoutAmount = 40000, quantity = 1 } }")
+    assert ns.Buy.Check(deal) is True
+    assert ns.UI.AutoScan() is False
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", deal.itemKey)
+    assert deal.stage == "ready" and ns.UI.AutoScan() is False
+    ns.Buy.Reset()
+    deal.stage = "found"
+    lua.execute("UnitIsAFK = function() return true end")
+    assert ns.UI.AutoScan() is False
+    lua.execute("UnitIsAFK = function() return false end")
+    ns.UI.SetMode("sell")
+    assert ns.UI.AutoScan() is False
+    ns.UI.SetMode("deals")
+    ns.UI.Toggle()
+    assert not ns.UI.IsShown() and ns.UI.AutoScan() is False
+    ns.UI.Toggle()
+    assert ns.UI.AutoScan() is True and count("SendBrowseQuery") == 3
+    g.fire("AUCTION_HOUSE_CLOSED")
+    lua.execute("clock = clock + 600")
+    assert ns.UI.AutoScan() is False and count("SendBrowseQuery") == 3
+
+    # A refused scan waits out the pause too.
+    g.fire("AUCTION_HOUSE_SHOW")
+    lua.execute("local real = C_AuctionHouse.SendBrowseQuery; C_AuctionHouse.SendBrowseQuery = function() error('throttled') end; restore = function() C_AuctionHouse.SendBrowseQuery = real end")
+    assert ns.UI.AutoScan() is False and ns.Scanner.AutoDue() is False
+    g.restore()
+    assert ns.UI.AutoScan() is False
+    lua.execute("clock = clock + 60")
+    assert ns.UI.AutoScan() is True
+
+
 def test_versions_and_sales(files):
     """Per-version gear prices and sell speed from the price file."""
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
@@ -704,7 +785,7 @@ def test_polish(files):
     # The screen flash: two fading pulses, then it hides itself.
     flashing = lua.eval("""function()
         local found = {}
-        for _, f in ipairs(frames) do if f.scripts.OnUpdate then found[#found + 1] = f end end
+        for _, f in ipairs(frames) do if f.scripts.OnUpdate and rawget(f, 'autoScan') ~= true then found[#found + 1] = f end end
         return found
     end""")
     glow = list(flashing().values())
@@ -1296,6 +1377,7 @@ def main():
 
     test_scan_and_buy(files)
     test_going(files)
+    test_auto_scan(files)
     test_versions_and_sales(files)
     test_selling(files)
     test_polish(files)

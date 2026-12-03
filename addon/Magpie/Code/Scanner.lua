@@ -146,12 +146,37 @@ function Scanner.VersionMatches(results)
     return matched, versioned
 end
 
+-- Deals that were not in the list before, by item and price.
+local function fresh(deals, before)
+    local known = {}
+    for _, deal in ipairs(before) do known[deal.itemID .. ":" .. deal.unitPrice] = true end
+    local count = 0
+    for _, deal in ipairs(deals) do
+        if not known[deal.itemID .. ":" .. deal.unitPrice] then count = count + 1 end
+    end
+    return count
+end
+
 local function finish(reason)
     local run = state.run
     if not run then return end
     state.run = nil
+    state.rested = now()
     local ok, results = api("GetBrowseResults")
-    if reason == "complete" and ok and type(results) == "table" then
+    if run.auto then
+        -- An automatic scan stays quiet: it only speaks up for new deals.
+        if reason == "complete" and ok and type(results) == "table" then
+            local before = state.deals
+            state.deals, state.slow = Scanner.Evaluate(results)
+            state.seen = #results
+            state.scannedAt = time()
+            local new = fresh(state.deals, before)
+            if new > 0 then
+                ns.Print(("auto-scan: %d new deals."):format(new))
+                announce(new)
+            end
+        end
+    elseif reason == "complete" and ok and type(results) == "table" then
         state.deals, state.slow = Scanner.Evaluate(results)
         state.seen = #results
         state.scannedAt = time()
@@ -185,16 +210,37 @@ local function onPage()
     changed("progress")
 end
 
--- Returns true, or false and a short reason.
-function Scanner.Start()
+-- Seconds an automatic scan waits after the last scan ended or was refused.
+local AUTO_PAUSE = 60
+Scanner.AUTO_PAUSE = AUTO_PAUSE
+
+-- Whether the auto-scan setting may start another scan now. It only runs
+-- with the auction house open and the player at the keyboard, and it leaves
+-- a pause between scans so the game is not flooded with requests.
+function Scanner.AutoDue()
+    if not (ns.settings and ns.settings.autoScan) then return false end
+    if not state.open or state.run or ns.Data.Count() == 0 then return false end
+    if UnitIsAFK then
+        local ok, away = pcall(UnitIsAFK, "player")
+        if ok and away then return false end
+    end
+    return not state.rested or now() - state.rested >= AUTO_PAUSE
+end
+
+-- Returns true, or false and a short reason. `auto` marks a scan started
+-- by the auto-scan setting instead of a click.
+function Scanner.Start(auto)
     if not state.open then return false, "open the auction house first" end
     if state.run then return false, "a scan is already running" end
     if ns.Data.Count() == 0 then return false, "no price data loaded" end
     local ok, err = api("SendBrowseQuery", {
         searchString = "", sorts = {}, filters = {}, itemClassFilters = {},
     })
-    if not ok then return false, "the game refused the scan (" .. tostring(err) .. ")" end
-    state.run = { started = now(), pages = 0 }
+    if not ok then
+        state.rested = now() -- a refused scan waits out the pause as well
+        return false, "the game refused the scan (" .. tostring(err) .. ")"
+    end
+    state.run = { started = now(), pages = 0, auto = auto or nil }
     changed("progress")
     return true
 end
