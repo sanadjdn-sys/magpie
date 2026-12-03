@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.9.4"
+ns.version = "0.9.5"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -53,12 +53,12 @@ ns.Options = {
       store = function(v) return math.floor(v * 10000 + 0.5) end,
       read = function(v) return v / 10000 end,
       show = function(v) return ns.FormatMoney(v) end },
-    { name = "sales", key = "minSalesPerDay", low = 0, high = 1000, step = 0.1,
+    { name = "sales", key = "minSalesPerDay", low = 0, high = 50, step = 0.1, slider = true,
       label = "Fewest sales a day",
       help = "leave out items that sell fewer than this many a day on your auction house, once sell speed is known",
       store = function(v) return math.floor(v * 10 + 0.5) / 10 end,
       read = function(v) return v end,
-      show = function(v) return tostring(v) end },
+      show = function(v) return ("%.1f"):format(v) end },
     { name = "length", key = "postDuration", low = 1, high = 3, step = 1,
       label = "Auction length when posting",
       help = "how long your auctions run: 1 is 12 hours, 2 is 24 hours, 3 is 48 hours",
