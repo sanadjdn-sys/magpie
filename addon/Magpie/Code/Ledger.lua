@@ -64,14 +64,43 @@ local function sales()
     return MagpieDB.sales
 end
 
--- What the most recent purchase of an item cost per unit, if Magpie bought it.
-local function unitCost(itemID)
-    local list = entries()
-    for index = #list, 1, -1 do
-        local entry = list[index]
-        if entry.itemID == itemID and entry.quantity > 0 then return entry.cost / entry.quantity end
+-- Units of a purchase that have not been matched to a sale yet.
+local function unsold(entry)
+    return entry.left or entry.quantity
+end
+
+-- Matches a sale to the oldest unsold purchases of the item and returns what
+-- those units cost. Returns nil, leaving the purchases alone, unless every
+-- unit sold was bought through Magpie.
+local function takeCost(itemID, quantity)
+    local list, have = entries(), 0
+    for _, entry in ipairs(list) do
+        if entry.itemID == itemID and entry.kind ~= "vendor" then have = have + unsold(entry) end
     end
-    return nil
+    if have < quantity then return nil end
+    local need, cost = quantity, 0
+    for _, entry in ipairs(list) do
+        if need == 0 then break end
+        if entry.itemID == itemID and entry.kind ~= "vendor" and unsold(entry) > 0 then
+            local take = math.min(need, unsold(entry))
+            cost = cost + entry.cost / entry.quantity * take
+            entry.left = unsold(entry) - take
+            need = need - take
+        end
+    end
+    return math.floor(cost + 0.5)
+end
+
+-- What is still waiting to be sold: units and what they cost.
+function Ledger.Holding()
+    local units, cost = 0, 0
+    for _, entry in ipairs(entries()) do
+        if entry.kind ~= "vendor" and entry.quantity > 0 then
+            units = units + unsold(entry)
+            cost = cost + entry.cost / entry.quantity * unsold(entry)
+        end
+    end
+    return units, math.floor(cost + 0.5)
 end
 
 -- Called when one of the player's auctions is seen as sold. `gross` is the
@@ -81,11 +110,10 @@ function Ledger.Sold(auctionID, itemID, quantity, gross)
     for index = #list, 1, -1 do
         if list[index].id == auctionID then return false end
     end
-    local paid = unitCost(itemID)
     list[#list + 1] = {
         t = time(), id = auctionID, itemID = itemID, quantity = quantity or 1,
         net = math.floor(gross * (1 - ns.settings.auctionCut)),
-        cost = paid and math.floor(paid * (quantity or 1) + 0.5) or nil,
+        cost = takeCost(itemID, quantity or 1),
     }
     while #list > MAX_ENTRIES do table.remove(list, 1) end
     return true
@@ -107,6 +135,45 @@ function Ledger.SalesSummary(seconds)
         end
     end
     return summary
+end
+
+-- The Profit tab: every sale seen, newest first.
+function Ledger.Sales()
+    local list, newest = sales(), {}
+    for index = #list, 1, -1 do newest[#newest + 1] = list[index] end
+    return newest
+end
+
+local function signed(copper)
+    if copper < 0 then return "|cffff6060-" .. ns.FormatMoney(-copper) .. "|r" end
+    return "|cff40e040+" .. ns.FormatMoney(copper) .. "|r"
+end
+
+function Ledger.RowText(entry)
+    local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(entry.itemID)
+    local text = ("%s x%d  "):format(name or ("item " .. entry.itemID), entry.quantity)
+    if not entry.cost then
+        return text .. ("sold for %s after the cut (not bought through Magpie)"):format(
+            ns.FormatMoney(entry.net))
+    end
+    return text .. ("bought %s, sold %s after the cut, profit %s"):format(
+        ns.FormatMoney(entry.cost), ns.FormatMoney(entry.net), signed(entry.net - entry.cost))
+end
+
+function Ledger.ButtonLabel() return nil end
+
+function Ledger.StatusLine()
+    local all = Ledger.SalesSummary()
+    local units, cost = Ledger.Holding()
+    local holding = units > 0 and (" Holding %d unsold, bought for %s."):format(
+        units, ns.FormatMoney(cost)) or ""
+    if all.sales == 0 then
+        return "No sales seen yet. Sales are noted when you open the Auctions tab." .. holding
+    end
+    local today, week = Ledger.SalesSummary(86400), Ledger.SalesSummary(604800)
+    return ("Flip profit: today %s (%d), 7 days %s (%d), all %s (%d).%s"):format(
+        signed(today.profit), today.flips, signed(week.profit), week.flips,
+        signed(all.profit), all.flips, holding)
 end
 
 function Ledger.Clear()

@@ -358,6 +358,7 @@ local function help()
     print("  /magpie auctions     your own auctions: undercut ones, sold ones, cancel")
     print("  /magpie skip <n>     never flag deal n's item again")
     print("  /magpie set          show or change the deal settings")
+    print("  /magpie profit       what your flips really made, sale by sale")
     print("  /magpie log          what you bought through Magpie and the expected profit")
     print("  /magpie status       what is loaded and the current settings")
 end
@@ -401,7 +402,7 @@ SlashCmdList["MAGPIE"] = function(input)
         find(argument)
     elseif command == "list" or command == "lists" then
         shoppingList(argument)
-    elseif command == "shop" or command == "auctions" then
+    elseif command == "shop" or command == "auctions" or command == "profit" then
         ns.UI.Show()
         ns.UI.SetMode(command)
     elseif command == "watch" then

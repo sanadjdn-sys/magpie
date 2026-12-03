@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.7.1"
+ns.version = "0.8.0"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -22,6 +22,7 @@ ns.defaults = {
     dealsShown = 15,
     showWithAuctionHouse = true, -- open the deals window with the auction house
     dealSound = true,        -- play a sound when a scan finds deals
+    dealFlash = true,        -- flash the screen edges when a scan finds deals
     tooltipPrices = true,    -- show Magpie's value on item tooltips
     showMinimap = true,      -- show the minimap button
     minimapAngle = 215,      -- where the button sits around the minimap, in degrees
@@ -81,6 +82,7 @@ ns.Options = {
 ns.Toggles = {
     { key = "showWithAuctionHouse", label = "Open with the auction house" },
     { key = "dealSound", label = "Sound when a scan finds deals" },
+    { key = "dealFlash", label = "Screen flash when a scan finds deals" },
     { key = "tooltipPrices", label = "Prices on item tooltips" },
     { key = "showMinimap", label = "Minimap button" },
 }
