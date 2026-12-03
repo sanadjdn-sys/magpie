@@ -7,7 +7,7 @@ local Skin = {}
 ns.Skin = Skin
 
 Skin.colors = {
-    panel = { 0.07, 0.08, 0.10, 0.97 },
+    panel = { 0.07, 0.08, 0.10, 1 },
     header = { 0.10, 0.12, 0.15, 1 },
     border = { 0.22, 0.25, 0.30, 1 },
     button = { 0.15, 0.17, 0.21, 1 },

@@ -111,6 +111,12 @@ function Scanner.Evaluate(results, settings)
             if deal and deal.kind == "market" and settings.skipJunk and Scanner.IsJunk(key.itemID) then
                 deal = nil
             end
+            -- Gear that comes in versions ("of the Monkey" and so on) is worth
+            -- a different amount per version, which a price alone cannot show.
+            if deal and deal.kind == "market" and settings.skipRandomStats
+                and ((key.itemSuffix and key.itemSuffix ~= 0) or variants[key.itemID] > 1) then
+                deal = nil
+            end
             if deal then
                 deal.itemKey = key
                 deal.listed = row.totalQuantity
