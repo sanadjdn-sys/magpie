@@ -222,11 +222,28 @@ def test_scan_and_buy(files):
     assert first.stage == "failed" and "not cheap enough" in first.note
     assert ns.Buy.Active() is None
 
+    # Rival listings: the next one up is what a flip must be sold under.
+    lua.execute("""ah.items[818] = {
+        { auctionID = 12, buyoutAmount = 60000, quantity = 1 },
+        { auctionID = 13, buyoutAmount = 90000, quantity = 1 },
+    }""")
+    ns.UI.Click(first)
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", first.itemKey)
+    assert first.stage == "ready" and first.rivals == 90000 and first.reference == 89999
+    assert first.profit == int(89999 * 0.95) - 60000 and first.usual == 200000
+    assert "|cffffb040" in ns.UI.Cells(first).reference, "the lowered price is marked"
+    lua.execute("ah.items[818][2].buyoutAmount = 62000")
+    assert ns.Buy.Check(first) is True
+    assert first.reference == 200000 and first.rivals is None, "each check starts from the usual price"
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", first.itemKey)
+    assert first.stage == "failed" and "others are listed at 6g 20s 00c" in first.note
+    assert ns.Buy.Active() is None
+
     # A real deal: the cheapest buyout that is not the player's own.
     lua.execute("""ah.items[2589] = {
         { auctionID = 21, buyoutAmount = 30000, quantity = 1, containsOwnerItem = true },
         { auctionID = 22, buyoutAmount = 41000, quantity = 1 },
-        { auctionID = 23, buyoutAmount = 45000, quantity = 1 },
+        { auctionID = 23, buyoutAmount = 120000, quantity = 1 },
         { auctionID = 24, quantity = 1 },
     }""")
     ns.UI.Click(cloth)
@@ -308,11 +325,22 @@ def test_scan_and_buy(files):
     assert ns.Buy.Check(herb) is True
     g.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2447)
     assert herb.stage == "ready" and herb.quantity == 50 and herb.cost == 500 * 20 + 1100 * 30
-    assert herb.profit == 1900 * 50 - herb.cost and "for 50" in ns.UI.RowText(herb)
+    # 500 more are listed at 13s, so the 50 can only go for just under that.
+    assert herb.rivals == 1300 and herb.reference == 1299
+    assert herb.profit == int(1299 * 0.95) * 50 - herb.cost and "for 50" in ns.UI.RowText(herb)
     lua.execute("ah.commodities[2447] = { { unitPrice = 500, quantity = 3 }, { unitPrice = 1300, quantity = 500 } }")
     assert ns.Buy.Check(herb) is True
     g.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2447)
-    assert herb.stage == "failed" and "profit too small" in herb.note
+    assert herb.stage == "failed" and "others are listed at 13s 00c, too little profit" in herb.note
+    # A stray unit under the usual price does not set the price to beat.
+    lua.execute("""ah.commodities[2447] = {
+        { unitPrice = 500, quantity = 40 }, { unitPrice = 1300, quantity = 2 },
+        { unitPrice = 2100, quantity = 500 },
+    }""")
+    assert ns.Buy.Check(herb) is True
+    g.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2447)
+    assert herb.stage == "ready" and herb.rivals is None and herb.reference == 2000
+    assert herb.profit == 1900 * 40 - 500 * 40
     ns.Buy.Reset()
     lua.execute("for i = 2, 6 do ah.browse[i] = ah.browse[1] end")
 

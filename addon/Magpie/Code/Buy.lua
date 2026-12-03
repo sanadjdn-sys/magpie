@@ -58,8 +58,28 @@ function Buy.Check(deal)
     end
     active = deal
     deal.stage, deal.note = "checking", nil
+    -- A check starts again from the usual price, not from what the last
+    -- check found others listing at.
+    deal.usual = deal.usual or deal.reference
+    deal.reference, deal.rivals = deal.usual, nil
     refresh()
     return true
+end
+
+-- What a flip can realistically be sold for: the usual price, or just under
+-- what others have listed if that is lower. `rivalPrice` is the price the
+-- player would have to beat, taken from the live listings left after buying.
+-- Returns nil when that leaves too little profit.
+local function resale(deal, rivalPrice, unit, quantity, settings)
+    local price = deal.reference
+    if rivalPrice and rivalPrice - 1 < price then price = rivalPrice - 1 end
+    local profit = (ns.Deals.NetSale(price, settings) - unit) * quantity
+    if profit < settings.minProfit then return nil end
+    if price < deal.reference then
+        deal.rivals = rivalPrice
+        deal.reference = price
+    end
+    return profit
 end
 
 -- An item's listings arrived: find the cheapest buyout and judge it again
@@ -69,7 +89,7 @@ local function onItemResults(itemKey)
     if not deal or deal.stage ~= "checking"
         or not sameKey(deal.itemKey, itemKey, deal.kind == "shop") then return end
     local okN, count = api("GetNumItemSearchResults", deal.itemKey)
-    local best
+    local best, second -- the cheapest listing, and the price of the next one
     for index = 1, (okN and count or 0) do
         local ok, row = api("GetItemSearchResultInfo", deal.itemKey, index)
         if ok and type(row) == "table" and row.auctionID and not row.containsOwnerItem
@@ -77,8 +97,11 @@ local function onItemResults(itemKey)
             local quantity = row.quantity or 1
             local unit = row.buyoutAmount / quantity
             if not best or unit < best.unit then
+                if best then second = best.unit end
                 best = { unit = unit, quantity = quantity, auctionID = row.auctionID,
                     total = row.buyoutAmount }
+            elseif not second or unit < second then
+                second = unit
             end
         end
     end
@@ -99,6 +122,15 @@ local function onItemResults(itemKey)
     local fresh, reason = ns.Deals.Evaluate(deal.itemID, best.unit, best.quantity,
         deal.kind == "vendor" and deal.reference or nil, nil, deal.itemKey.itemSuffix)
     if not fresh then return fail(deal, "gone (" .. tostring(reason) .. ")") end
+    if fresh.kind == "market" then
+        -- The next listing up is what this one would have to be sold under.
+        local profit = resale(deal, second, best.unit, best.quantity, ns.settings)
+        if not profit then
+            return fail(deal, "others are listed at " .. ns.FormatMoney(second) .. ", too little profit")
+        end
+        fresh.profit = profit
+        fresh.discount = math.max(0, 1 - best.unit / deal.reference)
+    end
     deal.unitPrice, deal.quantity, deal.cost = best.unit, best.quantity, best.total
     deal.profit, deal.discount = fresh.profit, fresh.discount
     deal.auctionID, deal.commodity = best.auctionID, false
@@ -126,16 +158,32 @@ local function onCommodityResults(itemID)
     end
     local okN, count = api("GetNumCommoditySearchResults", itemID)
     local quantity, total = 0, 0
+    local left, leftUnits = {}, 0 -- what stays listed after the purchase: { price, units }
+    local taking = true
     for index = 1, (okN and count or 0) do
         local ok, row = api("GetCommoditySearchResultInfo", itemID, index)
-        if not ok or type(row) ~= "table" or not row.unitPrice or row.unitPrice > limit then break end
+        if not ok or type(row) ~= "table" or not row.unitPrice then break end
+        if row.unitPrice > limit then taking = false end
         if not row.containsOwnerItem then
-            local room = math.floor((budget - total) / row.unitPrice)
-            local take = math.min(row.quantity or 0, room)
-            if shopping then take = math.min(take, deal.want - quantity) end
-            if take <= 0 then break end
-            quantity = quantity + take
-            total = total + take * row.unitPrice
+            local take = 0
+            if taking then
+                local room = math.floor((budget - total) / row.unitPrice)
+                take = math.min(row.quantity or 0, room)
+                if shopping then take = math.min(take, deal.want - quantity) end
+                if take <= 0 then
+                    take, taking = 0, false
+                else
+                    quantity = quantity + take
+                    total = total + take * row.unitPrice
+                end
+            end
+            local stays = (row.quantity or 0) - take
+            if stays > 0 then
+                left[#left + 1] = { row.unitPrice, stays }
+                leftUnits = leftUnits + stays
+            end
+            -- Enough is known once the rivals outnumber what would be bought.
+            if not taking and leftUnits >= math.max(quantity, 1) then break end
         end
     end
     if quantity == 0 then
@@ -147,9 +195,22 @@ local function onCommodityResults(itemID)
     elseif deal.kind == "vendor" then
         profit = deal.reference * quantity - total
         if profit < settings.minProfit then return fail(deal, "gone (profit too small)") end
-    else
+    elseif deal.kind == "watch" then
         profit = ns.Deals.NetSale(deal.reference, settings) * quantity - total
-        if deal.kind ~= "watch" and profit < settings.minProfit then
+    else
+        -- The price to beat: where the stock still listed adds up to as many
+        -- units as would be bought. A stray unit or two does not set it.
+        local rival, units = nil, 0
+        for _, row in ipairs(left) do
+            units = units + row[2]
+            rival = row[1]
+            if units >= quantity then break end
+        end
+        profit = resale(deal, rival, total / quantity, quantity, settings)
+        if not profit then
+            if rival and rival - 1 < deal.reference then
+                return fail(deal, "others are listed at " .. ns.FormatMoney(rival) .. ", too little profit")
+            end
             return fail(deal, "gone (profit too small)")
         end
     end
