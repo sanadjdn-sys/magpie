@@ -105,8 +105,9 @@ def main():
     assert collector.count_sales(before, after, 3600) == {50: 1, 60: 50, 70: 5}
     assert collector.count_sales(before, after, 5 * 3600) == {50: 1, 60: 50}, "LONG may have expired"
     assert collector.count_sales(before, after, 13 * 3600) is None
-    sales = {"2026-12-02": {"hours": 16, "items": {"50": 2}}}
+    sales = {"2026-12-02": {"hours": 8, "items": {"50": 2}}}
     assert collector.sales_rates(sales) == {}, "too few hours to publish a rate"
+    sales["2026-12-02"]["hours"] = 16
     sales["2026-12-03"] = {"hours": 8, "items": {"50": 4, "60": 1}}
     rates = collector.sales_rates(sales)
     assert rates == {"50": 6.0, "60": 1.0}, rates
@@ -134,6 +135,20 @@ def main():
     market = {"50": (13000, 2, 11), "80": (500, 2, 11), "90": (100, 1, 1)}
     assert collector.apply_sold(market, sold) == {"50": (7000, 2, 11), "80": (500, 2, 11), "90": (100, 1, 1)}, \
         "a sold price lowers a value and never raises one"
+
+    # Recent prices: the middle low of the last 24 hours caps a falling item.
+    with tempfile.TemporaryDirectory() as data:
+        now = BASE + 30 * 3600
+        for hours_ago, low in ((29, 30000), (20, 20000), (10, 10000), (2, 9000), (0, 7500)):
+            stamp = now - hours_ago * 3600
+            path = os.path.join(data, "hours", "114", collector.day_of(stamp) + ".json.gz")
+            hours = collector.read_gz(path, {"snapshots": {}})
+            hours["snapshots"][str(stamp)] = {"50": [low, low, 5], "60": [1, 1, 1]} if hours_ago < 5 else {"50": [low, low, 5]}
+            collector.write_gz(path, hours)
+        recent = collector.recent_values(data, 114, now)
+        assert recent == {"50": 9500}, recent   # 30000 is over a day old; 60 has only two snapshots
+        assert collector.recent_values(data, 999, now) == {}
+        assert collector.apply_sold({"50": (19148, 2, 11)}, recent) == {"50": (9500, 2, 11)}
 
     with tempfile.TemporaryDirectory() as data:
         # Day 1: three snapshots, one of them a fat-finger low price.

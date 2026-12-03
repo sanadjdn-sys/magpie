@@ -72,6 +72,22 @@ local function bulkDeal(row, vendor, settings)
     return deal
 end
 
+-- Grey items, and white weapons and armour, are bought by almost nobody,
+-- so whatever they are listed at says little about what they sell for.
+function Scanner.IsJunk(itemID)
+    if not C_Item then return false end
+    local quality
+    if C_Item.GetItemQualityByID then
+        local ok, found = pcall(C_Item.GetItemQualityByID, itemID)
+        if ok then quality = found end
+    end
+    if type(quality) ~= "number" then return false end -- not known yet: keep it
+    if quality == 0 then return true end
+    if quality > 1 or not C_Item.GetItemInfoInstant then return false end
+    local ok, _, _, _, _, _, classID = pcall(C_Item.GetItemInfoInstant, itemID)
+    return ok and (classID == 2 or classID == 4) -- weapon or armour
+end
+
 -- Turns browse rows into ranked deals. Each row is one kind of item with its
 -- lowest price and the number listed.
 function Scanner.Evaluate(results, settings)
@@ -90,6 +106,11 @@ function Scanner.Evaluate(results, settings)
                 key.itemSuffix)
             if not deal then deal = bulkDeal(row, vendor, settings) end
             if not deal and reason == "sells too slowly" then slow = slow + 1 end
+            -- Junk is only worth flagging when a vendor pays more for it.
+            local settings = settings or ns.settings
+            if deal and deal.kind == "market" and settings.skipJunk and Scanner.IsJunk(key.itemID) then
+                deal = nil
+            end
             if deal then
                 deal.itemKey = key
                 deal.listed = row.totalQuantity
