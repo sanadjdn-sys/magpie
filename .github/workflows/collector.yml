@@ -1,6 +1,6 @@
 name: Price collector
 
-# Three times an hour: download the auction snapshot from Blizzard's API, update the
+# Every hour: download the auction snapshot from Blizzard's API, update the
 # price history, and publish AppData.lua on the `data` branch.
 #
 # The `data` branch always holds a single commit, replaced each run, so the
@@ -8,8 +8,8 @@ name: Price collector
 
 on:
   schedule:
-    # GitHub often skips or delays scheduled runs, so it is asked three times
-    # an hour. A snapshot that was already recorded is not recorded again.
+    # GitHub often skips or delays scheduled runs, so this is only a safety
+    # net. The `next` job below is what keeps the collector on time.
     - cron: "7,27,47 * * * *"
   workflow_dispatch:
   pull_request:
@@ -19,15 +19,15 @@ on:
 
 permissions:
   contents: write
-
-concurrency:
-  group: price-collector
-  cancel-in-progress: false
+  actions: write
 
 jobs:
   collect:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      group: price-collector
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
 
@@ -71,3 +71,31 @@ jobs:
           git add -A
           git commit -q -m "Price data $(date -u +%Y-%m-%dT%H:%MZ)"
           git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" data
+
+  # Blizzard publishes a new snapshot at about 18 minutes past each hour.
+  # Every run waits until just after the next one and then starts the
+  # collector again, so it does not depend on GitHub's unreliable schedule.
+  # A newer run replaces an older run's wait, so only one is ever waiting.
+  next:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    concurrency:
+      group: price-collector-next
+      cancel-in-progress: true
+    steps:
+      - name: Wait for the next snapshot
+        run: |
+          now=$(date -u +%s)
+          target=$(( now - now % 3600 + 23 * 60 ))
+          if [ $(( target - now )) -lt 300 ]; then
+            target=$(( target + 3600 ))
+          fi
+          echo "Starting the next run at $(date -u -d @$target +%H:%M) UTC."
+          sleep $(( target - now ))
+
+      - name: Start the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X POST "repos/${{ github.repository }}/actions/workflows/collector.yml/dispatches" -f ref=main
