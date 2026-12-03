@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.8.2"
+ns.version = "0.8.3"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -81,7 +81,7 @@ ns.Options = {
 
 -- On/off settings, in the order the settings menu lists them.
 ns.Toggles = {
-    { key = "showWithAuctionHouse", label = "Open with the auction house" },
+    { key = "showWithAuctionHouse", label = "Open with the auction house (when not inside it)" },
     { key = "dockInAuctionHouse", label = "Sit inside the auction house window" },
     { key = "dealSound", label = "Sound when a scan finds deals" },
     { key = "dealFlash", label = "Screen flash when a scan finds deals" },
