@@ -146,6 +146,7 @@ local function onCommodityResults(itemID)
         profit = deal.reference > 0 and ns.Deals.NetSale(deal.reference, settings) * quantity - total or 0
     elseif deal.kind == "vendor" then
         profit = deal.reference * quantity - total
+        if profit < settings.minProfit then return fail(deal, "gone (profit too small)") end
     else
         profit = ns.Deals.NetSale(deal.reference, settings) * quantity - total
         if deal.kind ~= "watch" and profit < settings.minProfit then
