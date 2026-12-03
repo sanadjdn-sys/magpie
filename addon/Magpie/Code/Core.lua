@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.8.3"
+ns.version = "0.9.0"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -14,7 +14,7 @@ ns.defaults = {
     maxPriceRatio = 0.60,    -- flag when price is at or below this share of market value
     minProfit = 10000,       -- per auction, after the cut and deposit (1g)
     minSalesPerDay = 0.3,    -- skip items selling slower than this, once sell speed is known
-    minHours = 6,            -- price snapshots of history needed before trusting a value
+    minHours = 6,            -- price snapshots needed before an item is judged at all (fixed)
     auctionCut = 0.05,       -- share the auction house keeps on a sale
     depositPerUnit = 0,      -- listing deposit to subtract, per unit
     maxSpendPerItem = 500000, -- never flag a single purchase above this (50g)
@@ -57,12 +57,6 @@ ns.Options = {
       label = "Fewest sales a day",
       help = "fewest sales a day worth flagging, once sell speed is known",
       store = function(v) return math.floor(v * 10 + 0.5) / 10 end,
-      read = function(v) return v end,
-      show = function(v) return tostring(v) end },
-    { name = "hours", key = "minHours", low = 1, high = 720, step = 1,
-      label = "Hours of price history",
-      help = "hourly price snapshots needed before an item is trusted",
-      store = function(v) return math.floor(v) end,
       read = function(v) return v end,
       show = function(v) return tostring(v) end },
     { name = "length", key = "postDuration", low = 1, high = 3, step = 1,
@@ -125,10 +119,11 @@ function ns.InitSettings()
     MagpieDB = MagpieDB or {}
     MagpieDB.settings = MagpieDB.settings or {}
     local settings = MagpieDB.settings
-    -- The first builds asked for 12 snapshots, which the price file took
-    -- more than a day to reach. A saved 12 from then moves to the new default once.
-    if not MagpieDB.settingsVersion and settings.minHours == 12 then settings.minHours = nil end
-    MagpieDB.settingsVersion = 2
+    -- How much history an item needs is built in, not a setting: the usual
+    -- price is the median of the last 5 days, and an item needs a few
+    -- snapshots before it is judged at all. Older builds let it be changed.
+    settings.minHours = nil
+    MagpieDB.settingsVersion = 3
     for key, value in pairs(ns.defaults) do
         if settings[key] == nil then settings[key] = value end
     end

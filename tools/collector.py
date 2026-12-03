@@ -45,7 +45,7 @@ NAMESPACE = f"dynamic-forever-{REGION}"
 TIMEOUT = 180
 
 LOW_QUANTILE = 0.15   # price below which the cheapest 15% of stock is listed
-MARKET_DAYS = 14      # market value is the median of this many daily values
+MARKET_DAYS = 5       # market value is the median of this many daily values
 KEEP_DAYS = 30        # daily values older than this are dropped
 KEEP_HOUR_FILES = 2   # days of per-snapshot detail to keep
 SALES_DAYS = 7        # sell speed is measured over this many days

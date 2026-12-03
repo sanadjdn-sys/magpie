@@ -30,7 +30,7 @@ local QUALITY = {
     [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd", [4] = "a335ee", [5] = "ff8000",
 }
 
-local window, statusText, scanButton, scrollBar, shopBar
+local window, statusText, scanButton, refreshButton, scrollBar, shopBar
 local modeButtons, headers = {}, {}
 local mode = "deals" -- "deals" lists scan results, "sell" the bags, "craft" crafting flips
 local rows = {}
@@ -342,13 +342,21 @@ local function build()
     scanButton:SetPrimary(true)
     scanButton:SetPoint("TOPLEFT", window, "TOPLEFT", 12, -32)
     scanButton:SetText("Scan")
-    scanButton:SetScript("OnClick", function()
+    local function startScan()
         ns.Buy.Reset()
         if mode ~= "deals" then UI.SetMode("deals") end
         sortKey = nil
         local ok, problem = ns.Scanner.Start()
         if not ok then ns.Print(problem .. ".") end
-    end)
+    end
+    scanButton:SetScript("OnClick", startScan)
+
+    -- On the Deals tab: scan again for a fresh list of deals.
+    refreshButton = Skin.Button(window, 80)
+    refreshButton:SetPoint("TOPRIGHT", window, "TOPRIGHT", -12, -32)
+    refreshButton:SetText("Refresh")
+    refreshButton:SetScript("OnClick", startScan)
+    UI.refreshButton = refreshButton
 
     local previous = scanButton
     for _, tab in ipairs({ { "deals", "Deals" }, { "shop", "Shop" }, { "sell", "Sell" },
@@ -528,6 +536,9 @@ local function drawHeaders()
     end
     for name, button in pairs(modeButtons) do
         button:SetActive(name == mode)
+    end
+    if refreshButton then
+        if mode == "deals" and not ns.Scanner.IsScanning() then refreshButton:Show() else refreshButton:Hide() end
     end
 end
 

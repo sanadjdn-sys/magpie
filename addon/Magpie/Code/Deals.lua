@@ -71,8 +71,9 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
     -- Cheap, but hardly anyone buys it: left out, and counted by the scan.
     if sold and sold < settings.minSalesPerDay then return nil, "sells too slowly" end
 
-    -- Confidence grows with history and tops out at two weeks of data.
-    local confidence = math.min(1, record.days / 14)
+    -- Confidence grows with history and tops out at the 5 days the usual
+    -- price is measured over.
+    local confidence = math.min(1, record.days / 5)
     return {
         kind = "market", itemID = itemID, unitPrice = unitPrice, quantity = quantity,
         cost = cost, reference = record.marketValue, profit = profit,
