@@ -576,6 +576,34 @@ def test_polish(files):
     assert ns.Settings.Type("discount", "55%")[0] is True and abs(settings.maxPriceRatio - 0.45) < 1e-9
     assert ns.Settings.Type("spend", "50")[0] is True and settings.maxSpendPerItem == 500000
     assert ns.Settings.Type("profit", "0")[0] is True and ns.Settings.Type("discount", "45")[0] is True
+    # A typed value is kept when the box is left without pressing Enter,
+    # and dropped when Escape is pressed.
+    box = ns.Settings.boxes[2]
+    lua.execute("""
+        local box = ns.Settings.boxes[2]
+        function box:GetText() return self.label end
+        function box:ClearFocus() self.scripts.OnEditFocusLost(self) end
+    """)
+    box.scripts.OnEditFocusGained(box)
+    box.label = "65s"
+    box.scripts.OnEditFocusLost(box)
+    assert settings.minProfit == 6500 and box.label == "65s 00c"
+    box.scripts.OnEditFocusGained(box)
+    box.scripts.OnEditFocusLost(box)
+    assert settings.minProfit == 6500, "leaving the box untouched changes nothing"
+    box.scripts.OnEditFocusGained(box)
+    box.label = "9g"
+    box.scripts.OnEscapePressed(box)
+    assert settings.minProfit == 6500 and box.label == "65s 00c", "Escape drops what was typed"
+    box.scripts.OnEditFocusGained(box)
+    box.label = "0"
+    box.scripts.OnEnterPressed(box)
+    assert settings.minProfit == 0
+    slider = ns.Settings.sliders.sales
+    before = settings.minSalesPerDay
+    slider.scripts.OnValueChanged(slider, 33, False)
+    assert settings.minSalesPerDay == before, "only the player dragging the slider changes the setting"
+
     # Fewest sales a day: a slider from 0 to 50 in tenths, and a box.
     slider = ns.Settings.sliders.sales
     slider.scripts.OnValueChanged(slider, 2.34)

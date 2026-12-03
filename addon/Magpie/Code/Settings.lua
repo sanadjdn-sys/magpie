@@ -42,6 +42,9 @@ function Settings.Type(name, text)
     return ok, message
 end
 
+local boxes = {}
+Settings.boxes = boxes
+
 -- A box showing a setting's value. Click it, type a new value and press Enter.
 local function valueBox(parent, item, x, y, width)
     local box = CreateFrame("EditBox", nil, parent)
@@ -55,17 +58,28 @@ local function valueBox(parent, item, x, y, width)
     fill:SetColorTexture(0.04, 0.05, 0.06, 1)
     ns.Skin.Border(box)
     local function show() box:SetText(item.show(ns.settings[item.key])) end
-    box:SetScript("OnEnterPressed", function()
-        local ok, message = Settings.Type(item.name, box:GetText())
-        if not ok and message then ns.Print(message) end
-        box:ClearFocus()
-        show()
-    end)
+    -- What was typed is kept when Enter is pressed and also when the box is
+    -- simply left: clicking elsewhere or closing the menu must not lose it.
+    local shown, dropped = nil, false
+    local function keep()
+        local text = box:GetText()
+        if not dropped and type(text) == "string" and text ~= "" and text ~= shown then
+            local ok, message = ns.TypeOption(item.name, text)
+            if not ok and message then ns.Print(message) end
+        end
+        dropped = false
+        Settings.Refresh()
+    end
+    box.Keep = keep
+    box:SetScript("OnEnterPressed", function() box:ClearFocus() end)
     box:SetScript("OnEscapePressed", function()
+        dropped = true
         box:ClearFocus()
-        show()
     end)
+    box:SetScript("OnEditFocusLost", keep)
+    boxes[#boxes + 1] = box
     box:SetScript("OnEditFocusGained", function()
+        shown = box:GetText()
         if box.HighlightText then box:HighlightText() end
     end)
     box:SetScript("OnEnter", function()
@@ -102,8 +116,9 @@ local function valueSlider(parent, item, x, y, width)
     thumb:SetSize(8, LINE - 6)
     slider:SetThumbTexture(thumb)
     local setting = false -- true while the menu itself is moving the slider
-    slider:SetScript("OnValueChanged", function(_, value)
-        if setting then return end
+    slider:SetScript("OnValueChanged", function(_, value, byPlayer)
+        -- Only the player dragging it changes the setting.
+        if setting or byPlayer == false then return end
         local typed = math.floor((tonumber(value) or 0) / item.step + 0.5) * item.step
         typed = math.max(item.low, math.min(item.high, typed))
         if item.store(typed) ~= ns.settings[item.key] then
@@ -125,6 +140,12 @@ local function build()
     panel = ns.Skin.Window(WIDTH, 70 + rows * LINE, "Magpie settings")
     panel:SetPoint("CENTER", UIParent, "CENTER", -200, 40)
     panel:SetFrameStrata("DIALOG")
+    -- Closing the menu with a value still being typed keeps that value.
+    panel:SetScript("OnHide", function()
+        for _, box in ipairs(boxes) do
+            if box.HasFocus and box:HasFocus() then box:ClearFocus() end
+        end
+    end)
 
     local y = -36
     for _, item in ipairs(ns.Options) do
