@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.8.1"
+ns.version = "0.8.2"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -21,6 +21,7 @@ ns.defaults = {
     maxDataAgeHours = 6,     -- warn when the price file is older than this
     dealsShown = 15,
     showWithAuctionHouse = true, -- open the deals window with the auction house
+    dockInAuctionHouse = true,   -- sit inside the auction house window instead of floating
     dealSound = true,        -- play a sound when a scan finds deals
     dealFlash = true,        -- flash the screen edges when a scan finds deals
     tooltipPrices = true,    -- show Magpie's value on item tooltips
@@ -81,6 +82,7 @@ ns.Options = {
 -- On/off settings, in the order the settings menu lists them.
 ns.Toggles = {
     { key = "showWithAuctionHouse", label = "Open with the auction house" },
+    { key = "dockInAuctionHouse", label = "Sit inside the auction house window" },
     { key = "dealSound", label = "Sound when a scan finds deals" },
     { key = "dealFlash", label = "Screen flash when a scan finds deals" },
     { key = "tooltipPrices", label = "Prices on item tooltips" },

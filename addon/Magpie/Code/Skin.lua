@@ -98,10 +98,13 @@ function Skin.Window(width, height, titleText, onMoved)
     window:EnableMouse(true)
     window:RegisterForDrag("LeftButton")
     if window.SetClampedToScreen then window:SetClampedToScreen(true) end
-    window:SetScript("OnDragStart", window.StartMoving)
+    -- A window that sits inside another one is not movable and ignores drags.
+    window:SetScript("OnDragStart", function()
+        if not window.IsMovable or window:IsMovable() then window:StartMoving() end
+    end)
     window:SetScript("OnDragStop", function()
         window:StopMovingOrSizing()
-        if onMoved then onMoved() end
+        if onMoved and (not window.IsMovable or window:IsMovable()) then onMoved() end
     end)
 
     local fill = window:CreateTexture(nil, "BACKGROUND")

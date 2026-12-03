@@ -6,9 +6,11 @@ rem Run this once. Run it again if you move the game folder.
 rem It only downloads Magpie's own files. It does not touch the game.
 setlocal
 cd /d "%~dp0"
-set "STARTUP=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Magpie update.bat"
+set "STARTUPDIR=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"
+set "STARTUP=%STARTUPDIR%\Magpie update.vbs"
 
-schtasks /create /f /tn "Magpie price update" /sc hourly /mo 1 /st 00:35 /tr "cmd /c start \"Magpie\" /min \"%~dp0Update prices.bat\" task"
+rem The updates run through "Code\Run hidden.vbs", so no window opens while you play.
+schtasks /create /f /tn "Magpie price update" /sc hourly /mo 1 /st 00:35 /tr "wscript.exe \"%~dp0Code\Run hidden.vbs\""
 if errorlevel 1 (
   echo Could not create the scheduled task. You can still double-click "Update prices.bat".
   pause
@@ -16,7 +18,8 @@ if errorlevel 1 (
 )
 
 rem A one-line launcher in your Startup folder covers the moment you sign in.
-> "%STARTUP%" echo @start "Magpie" /min "%~dp0Update prices.bat" task
+del /q "%STARTUPDIR%\Magpie update.bat" 2>nul
+> "%STARTUP%" echo CreateObject("WScript.Shell").Run """%~dp0Code\Run hidden.vbs""", 0, False
 if not exist "%STARTUP%" echo Could not add the sign-in update. The hourly update still works.
 
 rem A desktop shortcut for updating on demand.
