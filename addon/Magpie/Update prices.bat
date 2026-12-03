@@ -17,7 +17,7 @@ mkdir "%TMPD%" 2>nul
 curl -fsSL -o "%TMPD%\release.zip" "https://github.com/%REPO%/archive/refs/heads/release.zip" 2>nul
 if exist "%TMPD%\release.zip" tar -xf "%TMPD%\release.zip" -C "%TMPD%" 2>nul
 if exist "%NEW%\Code\Magpie.toc" (
-  robocopy "%NEW%\Code" Code *.lua /NJH /NJS /NFL /NDL /NP >nul
+  robocopy "%NEW%\Code" Code *.lua *.vbs /NJH /NJS /NFL /NDL /NP >nul
   robocopy "%NEW%\Data" Data *.lua /XF AppData.lua /NJH /NJS /NFL /NDL /NP >nul
   robocopy "%NEW%\Media" Media /NJH /NJS /NFL /NDL /NP >nul
   rem Keep the prices an older, untidy install already had, then clear its loose files.
@@ -42,8 +42,23 @@ if errorlevel 1 (
 )
 move /y AppData.new Data\AppData.lua >nul
 echo Prices updated. Type /reload in game if you are already logged in.
+call :hidden
 if "%~1"=="" timeout /t 5 >nul
 rem Give the desktop shortcut Magpie's icon if it has not got it yet.
 if exist Media\icon.ico powershell -NoProfile -Command "$p=[Environment]::GetFolderPath('Desktop')+'\Update Magpie.lnk';if(Test-Path $p){$s=(New-Object -ComObject WScript.Shell).CreateShortcut($p);if($s.IconLocation -notlike '*Media\icon.ico*'){$s.IconLocation='%~dp0Media\icon.ico';$s.Save()}}" >nul 2>nul
+goto :hidden_end
+rem Moves an install made before 0.8.2 to the hidden updates: the hourly task and
+rem the sign-in launcher then run through "Code\Run hidden.vbs", with no window.
+:hidden
+if not exist "Code\Run hidden.vbs" exit /b 0
+schtasks /query /tn "Magpie price update" >nul 2>nul || exit /b 0
+schtasks /query /tn "Magpie price update" /v /fo list 2>nul | findstr /i /c:"wscript" >nul && exit /b 0
+schtasks /create /f /tn "Magpie price update" /sc hourly /mo 1 /st 00:35 /tr "wscript.exe \"%~dp0Code\Run hidden.vbs\"" >nul 2>nul
+set "STARTUPDIR=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup"
+if not exist "%STARTUPDIR%\Magpie update.bat" exit /b 0
+del /q "%STARTUPDIR%\Magpie update.bat" 2>nul
+> "%STARTUPDIR%\Magpie update.vbs" echo CreateObject("WScript.Shell").Run """%~dp0Code\Run hidden.vbs""", 0, False
+exit /b 0
+:hidden_end
 rem Last line on purpose: it may replace this very file, so nothing can follow it.
 copy /y "%NEW%\*.bat" . >nul 2>nul & if /i "%~1"=="task" (exit 0) else (exit /b 0)

@@ -73,7 +73,9 @@ and lists what is priced far below its market value.
 Install: copy `addon/Magpie` into `Interface/AddOns`, then run
 `Install auto-update.bat` inside it once (Windows). From then on a scheduled
 task runs `Update prices.bat` every hour, and a launcher in the Startup
-folder runs it at each Windows sign-in. That script downloads the addon's
+folder runs it at each Windows sign-in. Both start it through
+`Code\Run hidden.vbs`, so no command window opens while you play; the
+desktop shortcut "Update Magpie" still shows one. That script downloads the addon's
 own files from the `release` branch and the newest `AppData.lua` from the
 `data` branch, so neither needs installing by hand again. `/reload` picks
 up whatever arrived. `Remove auto-update.bat` undoes it, and on macOS
@@ -92,7 +94,10 @@ once every install has updated.
 The `release` branch is what players receive. It is moved forward to `main`
 by hand when a build is ready: `git push origin main:release`.
 
-In game, open the auction house. The Magpie window opens with it.
+In game, open the auction house. Magpie opens inside it, over the game's
+own panels, with a **Magpie** tab beside the game's tabs. Clicking one of
+the game's tabs shows its panel again and the Magpie tab brings Magpie back.
+The setting "Sit inside the auction house window" turns this off.
 
 1. Press **Scan**. One full scan takes under a minute and only reads.
 2. Each deal has a **Check** button. It looks up that item's live listings
@@ -111,7 +116,8 @@ The list has columns for the item, its price, the usual price, the
 discount, the profit and how many sell a day. Clicking a column heading
 sorts by it. Right-click a row to put that item on the skip list, which
 keeps it out of every later scan (`/magpie skip clear` undoes all skips).
-The window remembers where it was dragged to.
+Away from the auction house the window floats and remembers where it was
+dragged to.
 
 The minimap button opens the settings menu on a left-click and the deals
 window on a right-click. The menu changes the same settings as

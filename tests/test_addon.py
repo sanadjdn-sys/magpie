@@ -893,6 +893,41 @@ def test_shop_and_auctions(files):
     assert g.MagpieDB.settings.postDuration == 2 and g.MagpieDB.settings.undercutPercent == 0
     assert ns.UI.SetMode("deals") == "deals"
 
+    # Inside the auction house: a Magpie tab beside the game's tabs, the
+    # window laid over the game's panels, and back on its own afterwards.
+    g.fire("AUCTION_HOUSE_CLOSED")
+    assert not ns.UI.IsShown() and not ns.UI.IsDocked()
+    lua.execute("""
+        AuctionHouseFrame = CreateFrame("Frame")
+        AuctionHouseFrame.Tabs = { CreateFrame("Button"), CreateFrame("Button") }
+        for _, tab in ipairs(AuctionHouseFrame.Tabs) do
+            function tab:HookScript(what, fn) self.scripts[what] = fn end
+        end
+        parents = {}
+    """)
+    g.fire("AUCTION_HOUSE_SHOW")
+    assert ns.UI.IsShown() and ns.UI.IsDocked(), "opens inside the auction house"
+    tab = [ns.UI.AuctionTab()]
+    assert tab[0] and tab[0].scripts.OnClick
+    browse = g.AuctionHouseFrame.Tabs[1]
+    browse.scripts.OnClick(browse)
+    assert not ns.UI.IsShown(), "a click on one of the game's tabs shows the game's panel"
+    tab[0].scripts.OnClick(tab[0])
+    assert ns.UI.IsShown() and ns.UI.IsDocked(), "the Magpie tab brings it back"
+    g.fire("AUCTION_HOUSE_CLOSED")
+    assert not ns.UI.IsShown() and not ns.UI.IsDocked()
+    lua.execute("AuctionHouseFrame.shown = false")
+    ns.UI.Show()
+    assert ns.UI.IsShown() and not ns.UI.IsDocked(), "away from the auction house it floats"
+    ns.UI.Hide()
+    settings = g.MagpieDB.settings
+    settings.dockInAuctionHouse = False
+    lua.execute("AuctionHouseFrame.shown = true")
+    g.fire("AUCTION_HOUSE_SHOW")
+    assert ns.UI.IsShown() and not ns.UI.IsDocked(), "the setting keeps it floating"
+    settings.dockInAuctionHouse = True
+    g.fire("AUCTION_HOUSE_CLOSED")
+
 
 def main():
     files = toc_files()

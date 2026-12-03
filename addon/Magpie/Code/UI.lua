@@ -7,7 +7,8 @@ local _, ns = ...
 local UI = {}
 ns.UI = UI
 
-local ROWS = 12
+local ROWS = 12      -- rows shown in the floating window
+local MAX_ROWS = 20  -- rows built, for when the window sits in the taller auction house
 local ROW_HEIGHT = 22
 local WIDTH = 800
 local SCROLL_WIDTH = 12
@@ -35,6 +36,15 @@ local mode = "deals" -- "deals" lists scan results, "sell" the bags, "craft" cra
 local rows = {}
 local offset = 0
 local sortKey, sortDown -- the column the deals are sorted by, if the player picked one
+local docked = false    -- sitting inside the auction house window
+local ahTab             -- the Magpie tab on the auction house window
+
+-- How many rows fit in the window as it is now.
+local function visibleRows()
+    local height = docked and window and window.GetHeight and window:GetHeight()
+    if type(height) ~= "number" or height <= 0 then return ROWS end
+    return math.max(1, math.min(MAX_ROWS, math.floor((height - 110) / ROW_HEIGHT)))
+end
 
 local function percent(share)
     return math.floor(share * 100 + 0.5)
@@ -407,7 +417,7 @@ local function build()
     -- wheel moves the list.
     scrollBar = CreateFrame("Slider", nil, window)
     scrollBar:SetOrientation("VERTICAL")
-    scrollBar:SetSize(SCROLL_WIDTH, ROWS * ROW_HEIGHT)
+    scrollBar:SetWidth(SCROLL_WIDTH)
     scrollBar:SetPoint("TOPRIGHT", window, "TOPRIGHT", -12, -56 - ROW_HEIGHT)
     scrollBar:SetMinMaxValues(0, 0)
     scrollBar:SetValueStep(1)
@@ -424,7 +434,7 @@ local function build()
         if wanted ~= offset then UI.ScrollTo(wanted) end
     end)
 
-    for index = 1, ROWS do
+    for index = 1, MAX_ROWS do
         local row = CreateFrame("Frame", nil, window)
         row:SetSize(WIDTH - 24 - SCROLL_WIDTH - 6, ROW_HEIGHT)
         row:SetPoint("TOPLEFT", window, "TOPLEFT", 12, -56 - index * ROW_HEIGHT)
@@ -523,7 +533,7 @@ end
 
 -- Moves the list so that entry `wanted + 1` is the first row shown.
 function UI.ScrollTo(wanted)
-    local last = math.max(0, #(current()) - ROWS)
+    local last = math.max(0, #(current()) - visibleRows())
     offset = math.max(0, math.min(last, math.floor(tonumber(wanted) or 0)))
     UI.Refresh()
     return offset
@@ -536,15 +546,17 @@ function UI.Refresh()
     statusText:SetText(UI.StatusLine())
     drawHeaders()
     local entries, rowText, buttonLabel = current()
-    local last = math.max(0, #entries - ROWS)
+    local shown = visibleRows()
+    local last = math.max(0, #entries - shown)
     offset = math.max(0, math.min(offset, last))
     if scrollBar then
+        scrollBar:SetHeight(shown * ROW_HEIGHT)
         scrollBar:SetMinMaxValues(0, last)
         scrollBar:SetValue(offset)
         if last > 0 then scrollBar:Show() else scrollBar:Hide() end
     end
     for index, row in ipairs(rows) do
-        local entry = entries[index + offset]
+        local entry = index <= shown and entries[index + offset] or nil
         row.deal = entry
         if entry then
             local icon
@@ -588,6 +600,79 @@ function UI.Refresh()
     end
 end
 
+-- The auction house window, once the game has loaded it.
+local function auctionHouse()
+    local frame = rawget(_G, "AuctionHouseFrame")
+    if frame and frame.IsShown and frame:IsShown() then return frame end
+    return nil
+end
+
+-- Lays the window over the auction house's own panels, like one of its
+-- tabs. Clicking any of the game's tabs, or Magpie's close button, shows
+-- the game's panels again.
+local function dock(frame)
+    window:SetParent(frame)
+    window:ClearAllPoints()
+    window:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+    window:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", 0, 0)
+    if window.SetFrameLevel and frame.GetFrameLevel then
+        window:SetFrameLevel((frame:GetFrameLevel() or 0) + 50)
+    end
+    window:SetMovable(false)
+    docked = true
+end
+
+local function undock()
+    if not docked then return end
+    docked = false
+    window:SetParent(UIParent)
+    window:SetFrameStrata("HIGH")
+    window:SetMovable(true)
+    window:ClearAllPoints()
+    window:SetSize(WIDTH, 110 + ROWS * ROW_HEIGHT)
+    restorePosition()
+end
+
+-- A "Magpie" tab beside the auction house's own tabs.
+local function addTab(frame)
+    if ahTab then return end
+    ahTab = ns.Skin.Button(frame, 90, 28)
+    ahTab:SetText("Magpie")
+    local tabs = type(frame.Tabs) == "table" and frame.Tabs or {}
+    local last = tabs[#tabs]
+    if last then
+        ahTab:SetPoint("LEFT", last, "RIGHT", 4, 0)
+    else
+        ahTab:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 300, 2)
+    end
+    ahTab:SetScript("OnClick", function()
+        if UI.IsShown() then UI.Hide() else UI.Show() end
+    end)
+    for _, tab in ipairs(tabs) do
+        if tab.HookScript then
+            pcall(tab.HookScript, tab, "OnClick", function() if docked then UI.Hide() end end)
+        end
+    end
+end
+
+-- Puts the window inside the auction house when that is open and wanted,
+-- and back on its own otherwise.
+function UI.Place()
+    if not window then return false end
+    local frame = ns.settings and ns.settings.dockInAuctionHouse and auctionHouse()
+    if frame then
+        pcall(addTab, frame)
+        dock(frame)
+    else
+        undock()
+    end
+    if ahTab then ahTab:SetActive(docked and window:IsShown()) end
+    return docked
+end
+
+function UI.IsDocked() return docked end
+function UI.AuctionTab() return ahTab end
+
 function UI.Show()
     if not window then
         local ok, problem = pcall(build)
@@ -599,7 +684,9 @@ function UI.Show()
             return false
         end
     end
+    UI.Place()
     window:Show()
+    if ahTab then ahTab:SetActive(docked) end
     UI.Refresh()
     return true
 end
@@ -610,6 +697,7 @@ end
 
 function UI.Hide()
     if window then window:Hide() end
+    if ahTab then ahTab:SetActive(false) end
 end
 
 function UI.Toggle()
@@ -618,9 +706,16 @@ end
 
 ns.Scanner.OnChange(function(what)
     if what == "open" then
-        if ns.settings and ns.settings.showWithAuctionHouse then UI.Show() end
+        if ns.settings and ns.settings.showWithAuctionHouse then
+            UI.Show()
+        elseif ns.settings and ns.settings.dockInAuctionHouse then
+            -- Just add the tab, so Magpie is one click away.
+            local frame = auctionHouse()
+            if frame then pcall(addTab, frame) end
+        end
     elseif what == "closed" then
         UI.Hide()
+        if window then undock() end
     else
         if what == "scan" then
             offset = 0
