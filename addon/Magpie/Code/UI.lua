@@ -315,8 +315,9 @@ local function showTooltip(row)
             GameTooltip:AddLine(" ")
             GameTooltip:AddLine(rowText(row.deal), 1, 1, 1, true)
         end
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("Left-click to see every listing of it on the Buy tab.", 0.6, 0.6, 0.6)
         if mode == "deals" then
-            GameTooltip:AddLine(" ")
             GameTooltip:AddLine("Right-click to never see this item again.", 0.6, 0.6, 0.6)
         elseif mode == "shop" then
             GameTooltip:AddLine(" ")
@@ -498,7 +499,13 @@ local function build()
         row:EnableMouse(true)
         -- Right-click a deal to stop seeing that item.
         row:SetScript("OnMouseUp", function(_, pressed)
-            if pressed ~= "RightButton" or not row.deal then return end
+            if not row.deal then return end
+            if pressed == "LeftButton" then
+                local ok, problem = UI.Browse(row.deal)
+                if not ok and problem then ns.Print(problem .. ".") end
+                return
+            end
+            if pressed ~= "RightButton" then return end
             if mode == "deals" then
                 ns.Scanner.Skip(row.deal)
             elseif mode == "shop" then
@@ -804,6 +811,33 @@ function UI.Place()
         undock()
     end
     return docked
+end
+
+-- From a click on a row: shows the game's own Buy page searching for that
+-- item's name, so every listing of it can be seen. It only searches.
+function UI.Browse(entry)
+    local frame = auctionHouse()
+    if not frame then return false, "open the auction house first" end
+    local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(entry.itemID)
+    if not name then return false, "the game has not sent that item's name yet, try again" end
+    local bar = frame.SearchBar
+    if not (bar and bar.SetSearchText and bar.StartSearch) then
+        return false, "this auction house has no search box Magpie can use"
+    end
+    if docked then UI.Hide() end
+    -- Back to the game's Buy page: by its own switch, or its first tab.
+    local modes = rawget(_G, "AuctionHouseFrameDisplayMode")
+    local switched = modes and modes.Buy and frame.SetDisplayMode
+        and pcall(frame.SetDisplayMode, frame, modes.Buy)
+    if not switched and type(frame.Tabs) == "table" and frame.Tabs[1] and frame.Tabs[1].Click then
+        pcall(frame.Tabs[1].Click, frame.Tabs[1])
+    end
+    local ok = pcall(function()
+        bar:SetSearchText(name)
+        bar:StartSearch()
+    end)
+    if not ok then return false, "the game refused the search" end
+    return true
 end
 
 function UI.IsDocked() return docked end
