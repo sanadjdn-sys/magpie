@@ -126,6 +126,15 @@ def version_key(item):
     return None
 
 
+CHEAPEST = 5  # listings the current price is averaged over
+
+
+def cheapest_average(offers):
+    """The average unit price of the CHEAPEST cheapest listings in sorted offers."""
+    few = offers[:CHEAPEST]
+    return sum(price for price, _ in few) // len(few)
+
+
 def reduce_snapshot(rows):
     """Turns raw auction rows into {key: [min, low, quantity]}.
 
@@ -156,6 +165,9 @@ def reduce_snapshot(rows):
             low = price
             if running >= threshold:
                 break
+        # Dear listings far above the cheapest must not lift the price, so
+        # it is never above the average of the few cheapest listings.
+        low = min(low, cheapest_average(offers))
         reduced[item_id] = [offers[0][0], low, total]
     return reduced
 
@@ -164,9 +176,9 @@ def going_values(rows):
     """{item id: what the item is going for right now, next to its cheapest listing}.
 
     The cheapest listing is the one a flipper would buy, so it is set aside.
-    The going price is the 15% point of the stock that is left: the price
-    the bought item would have to be listed under to sell. Items with no
-    other listing are left out.
+    The going price is the average of the few cheapest listings that are
+    left: what the bought item would have to be listed around to sell. Items
+    with no other listing are left out.
     """
     listings = {}
     for row in rows:
@@ -183,13 +195,7 @@ def going_values(rows):
         rest = offers[1:]
         if not rest:
             continue
-        threshold = sum(quantity for _, quantity in rest) * LOW_QUANTILE
-        running = 0
-        for price, quantity in rest:
-            running += quantity
-            if running >= threshold:
-                going[item_id] = price
-                break
+        going[item_id] = cheapest_average(rest)
     return going
 
 
@@ -505,7 +511,7 @@ def write_appdata(data_dir, houses):
         "-- Price data comes from Blizzard's Game Data API. Magpie is not affiliated with or endorsed by Blizzard.",
         "-- Prices are in copper. Item fields: id,marketValue,days,min,low,quantity,hours",
         "-- versions: the same fields per gear version, keyed id:bonus. sales: id,units sold per day x10.",
-        "-- going: id,price the other current listings sit at (items with more than one listing).",
+        "-- going: id,average price of the 5 cheapest other listings (items with more than one listing).",
         "MagpieAppData = {",
         f"  version = {APPDATA_VERSION},",
         f"  generated = {int(time.time())},",
