@@ -49,7 +49,9 @@ MARKET_DAYS = 5       # market value is the median of this many daily values
 KEEP_DAYS = 30        # daily values older than this are dropped
 KEEP_HOUR_FILES = 2   # days of per-snapshot detail to keep
 SALES_DAYS = 7        # sell speed is measured over this many days
-SALES_MIN_HOURS = 24  # hours of comparisons needed before a sell speed is published
+SALES_MIN_HOURS = 12  # hours of comparisons needed before a sell speed is published
+RECENT_HOURS = 24     # a value is never above the middle price of this many recent hours
+RECENT_MIN_SNAPSHOTS = 3
 SOLD_MIN_UNITS = 3    # units seen sold before their prices are trusted over listings
 APPDATA_VERSION = 2
 
@@ -386,8 +388,31 @@ def sold_values(sales):
     return values
 
 
+def recent_values(data_dir, house, stamp):
+    """{item id: the middle `low` over the snapshots of the last RECENT_HOURS}.
+
+    A price that has been falling leaves the daily values behind it. Capping
+    the market value here stops yesterday's price making today's ordinary
+    listing look like a bargain.
+    """
+    folder = os.path.join(data_dir, "hours", str(house))
+    lows = {}
+    if not os.path.isdir(folder):
+        return {}
+    for name in sorted(os.listdir(folder)):
+        hours = read_gz(os.path.join(folder, name), {"snapshots": {}})
+        for taken, snapshot in hours["snapshots"].items():
+            if stamp - RECENT_HOURS * 3600 < int(taken) <= stamp:
+                for item_id, (_, low, _) in snapshot.items():
+                    lows.setdefault(item_id, []).append(low)
+    return {item_id: median(values) for item_id, values in lows.items()
+            if len(values) >= RECENT_MIN_SNAPSHOTS}
+
+
 def apply_sold(market, sold):
-    """Lowers a listing-based market value to what the item really sold for.
+    """Lowers a market value to a better-founded lower one, never raising it.
+
+    Used with the prices items really sold for, and with recent prices.
 
     Listings only show asking prices, and an item nobody buys at its asking
     price would otherwise look worth that much. A sold price never raises a
@@ -510,7 +535,8 @@ def collect(data_dir, dry_run):
             previous = status.get(str(house), {}).get("snapshot")
             if daily and previous:
                 sales = read_gz(os.path.join(data_dir, "sales", f"{house}.json.gz"), {})
-                market = apply_sold(market_values(daily), sold_values(sales))
+                market = apply_sold(market_values(daily), recent_values(data_dir, house, previous))
+                market = apply_sold(market, sold_values(sales))
                 appdata[house] = {
                     "snapshot": previous, "days": len(daily),
                     "count": sum(1 for k in market if ":" not in k),
@@ -545,7 +571,8 @@ def collect(data_dir, dry_run):
             }
 
         sold = sold_values(sales)
-        market = apply_sold(market_values(daily), sold)
+        market = apply_sold(market_values(daily), recent_values(data_dir, house, stamp))
+        market = apply_sold(market, sold)
         latest = {str(k): v for k, v in reduced.items()}
         rates = sales_rates(sales)
         plain = sum(1 for k in market if ":" not in k)

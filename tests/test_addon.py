@@ -574,6 +574,22 @@ def test_polish(files):
     scan()
     assert g.sounds == 1, "no sound when the setting is off"
 
+    # Junk: grey items and white weapons and armour are left out, unless
+    # the setting is off. Other white goods and better gear stay.
+    lua.execute("""
+        local quality = { [818] = 0, [6000] = 1, [2589] = 1 }
+        local class = { [6000] = 2, [2589] = 7 }
+        C_Item.GetItemQualityByID = function(id) return quality[id] end
+        C_Item.GetItemInfoInstant = function(id) return id, "", "", "", 1, class[id], 0 end
+    """)
+    assert ns.Scanner.IsJunk(818) and ns.Scanner.IsJunk(6000) and not ns.Scanner.IsJunk(2589)
+    assert not ns.Scanner.IsJunk(424242), "an item the game has not described yet is kept"
+    assert scan() == [2589]
+    settings.skipJunk = False
+    assert scan() == [818, 2589, 6000]
+    settings.skipJunk = True
+    lua.execute("C_Item.GetItemQualityByID = function(id) if id == 2589 then return 2 end end")
+
     # The screen flash: two fading pulses, then it hides itself.
     flashing = lua.eval("""function()
         local found = {}
