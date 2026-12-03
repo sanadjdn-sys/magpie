@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.7.0"
+ns.version = "0.7.1"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -14,7 +14,7 @@ ns.defaults = {
     maxPriceRatio = 0.60,    -- flag when price is at or below this share of market value
     minProfit = 10000,       -- per auction, after the cut and deposit (1g)
     minSalesPerDay = 0.3,    -- skip items selling slower than this, once sell speed is known
-    minHours = 12,           -- hourly snapshots of history needed before trusting a value
+    minHours = 6,            -- price snapshots of history needed before trusting a value
     auctionCut = 0.05,       -- share the auction house keeps on a sale
     depositPerUnit = 0,      -- listing deposit to subtract, per unit
     maxSpendPerItem = 500000, -- never flag a single purchase above this (50g)
@@ -121,6 +121,10 @@ function ns.InitSettings()
     MagpieDB = MagpieDB or {}
     MagpieDB.settings = MagpieDB.settings or {}
     local settings = MagpieDB.settings
+    -- The first builds asked for 12 snapshots, which the price file took
+    -- more than a day to reach. A saved 12 from then moves to the new default once.
+    if not MagpieDB.settingsVersion and settings.minHours == 12 then settings.minHours = nil end
+    MagpieDB.settingsVersion = 2
     for key, value in pairs(ns.defaults) do
         if settings[key] == nil then settings[key] = value end
     end

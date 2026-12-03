@@ -1,6 +1,6 @@
 name: Price collector
 
-# Every hour: download the auction snapshot from Blizzard's API, update the
+# Three times an hour: download the auction snapshot from Blizzard's API, update the
 # price history, and publish AppData.lua on the `data` branch.
 #
 # The `data` branch always holds a single commit, replaced each run, so the
@@ -8,7 +8,9 @@ name: Price collector
 
 on:
   schedule:
-    - cron: "27 * * * *"
+    # GitHub often skips or delays scheduled runs, so it is asked three times
+    # an hour. A snapshot that was already recorded is not recorded again.
+    - cron: "7,27,47 * * * *"
   workflow_dispatch:
   pull_request:
     paths:

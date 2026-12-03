@@ -125,7 +125,32 @@ def load_addon(lua, toc_files):
         chunk = loader((ADDON / name).read_text(), name.rsplit("/", 1)[-1])
         assert chunk is not None, f"{name} failed to compile"
         chunk("Magpie", ns)
+        if name.endswith("Core.lua") and not KEEP_DEFAULTS:
+            # These tests were written for 12 snapshots of history.
+            ns.defaults.minHours = 12
     return ns
+
+
+KEEP_DEFAULTS = False
+
+
+def test_defaults(files):
+    """The shipped history setting, and the one-time move of an old saved 12."""
+    global KEEP_DEFAULTS
+    KEEP_DEFAULTS = True
+    try:
+        for saved, version, expected in ((None, None, 6), (12, None, 6), (12, 2, 12), (20, None, 20)):
+            lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+            lua.execute(HARNESS)
+            g = lua.globals()
+            if saved:
+                lua.execute(f"MagpieDB = {{ settings = {{ minHours = {saved} }}, settingsVersion = {version or 'nil'} }}")
+            load_addon(lua, files)
+            g.fire("ADDON_LOADED", "Magpie")
+            assert g.MagpieDB.settings.minHours == expected, (saved, version, g.MagpieDB.settings.minHours)
+            assert g.MagpieDB.settingsVersion == 2
+    finally:
+        KEEP_DEFAULTS = False
 
 
 def toc_files():
@@ -961,6 +986,7 @@ def main():
     test_selling(files)
     test_polish(files)
     test_shop_and_auctions(files)
+    test_defaults(files)
     print("magpie addon: all checks passed")
 
 
