@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.11.0"
+ns.version = "0.12.0"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -217,11 +217,37 @@ function ns.ShortMoney(copper)
 end
 
 -- A clickable chat link, with the name when the client already knows it.
-function ns.ItemLabel(itemID)
-    local name
-    if C_Item and C_Item.GetItemNameByID then
-        name = C_Item.GetItemNameByID(itemID)
+-- An item's name, or nil while the game has not loaded it yet. The game
+-- only knows items it has seen this session, so an unknown one is asked for
+-- once and the window redraws when the answer arrives.
+local asked, redraw = {}, false
+function ns.ItemName(itemID)
+    if not (C_Item and C_Item.GetItemNameByID) then return nil end
+    local ok, name = pcall(C_Item.GetItemNameByID, itemID)
+    if ok and name and name ~= "" then return name end
+    if not asked[itemID] and C_Item.RequestLoadItemDataByID then
+        asked[itemID] = true
+        pcall(C_Item.RequestLoadItemDataByID, itemID)
     end
+    return nil
+end
+
+-- Called when the game has loaded an item that was asked for.
+function ns.ItemLoaded(itemID)
+    if not asked[itemID] then return end
+    asked[itemID] = nil
+    if redraw then return end
+    -- Many names arrive together after a scan: one redraw covers them.
+    redraw = true
+    local function draw()
+        redraw = false
+        if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end
+    end
+    if C_Timer and C_Timer.After then C_Timer.After(0.2, draw) else draw() end
+end
+
+function ns.ItemLabel(itemID)
+    local name = ns.ItemName(itemID)
     if name then
         return ("|Hitem:%d|h[%s]|h"):format(itemID, name)
     end
@@ -230,7 +256,9 @@ end
 
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
+pcall(frame.RegisterEvent, frame, "GET_ITEM_INFO_RECEIVED")
 frame:SetScript("OnEvent", function(_, event, name)
+    if event == "GET_ITEM_INFO_RECEIVED" then return ns.ItemLoaded(name) end
     if event ~= "ADDON_LOADED" or name ~= ADDON_NAME then return end
     ns.InitSettings()
     if ns.MinimapButton then ns.MinimapButton.Update() end

@@ -204,7 +204,7 @@ function Shop.RightClick(row)
 end
 
 function Shop.RowText(row)
-    local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(row.itemID)
+    local name = ns.ItemName(row.itemID)
     local text = name or ("item " .. row.itemID)
     if row.stage == "ready" or row.stage == "confirm" or row.stage == "quoting" or row.stage == "sent" then
         text = text .. ("  %d at %s each"):format(row.quantity, ns.FormatMoney(row.unitPrice))

@@ -133,7 +133,7 @@ function Crafting.List(settings)
 end
 
 function Crafting.RowText(craft)
-    local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(craft.itemID)
+    local name = ns.ItemName(craft.itemID)
     local text = ("%s  materials %s, sells for %s, profit %s"):format(
         name or ("item " .. craft.itemID), ns.FormatMoney(craft.cost),
         ns.FormatMoney(craft.income), ns.FormatMoney(craft.profit))
