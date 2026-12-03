@@ -64,7 +64,7 @@ local function showStatus()
             .. ". Choose one with /magpie house <id>.")
     end
     local s = ns.settings
-    ns.Print(("flagging at %d%% of market value or less, profit of %s or more, %d+ hours of data."):format(
+    ns.Print(("flagging at %d%% of market value or less, profit of %s or more, usual price from the last 5 days (%d+ snapshots)."):format(
         math.floor(s.maxPriceRatio * 100 + 0.5), ns.FormatMoney(s.minProfit), s.minHours))
 end
 

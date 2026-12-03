@@ -112,7 +112,7 @@ ITEMS = ";".join([
     "1210,100000,14,90000,95000,8,300",    # not cheap enough
     "2447,2000,14,500,600,900,300",        # cheap, but profit under 1g
     "4306,10000000,14,1000000,1100000,2,300",  # over the 50g spend cap
-    "818,200000,7,60000,70000,3,150",      # deal with half confidence
+    "818,200000,7,60000,70000,3,150",      # deal with a full 5 days of history
     "5000,50000,14,0,0,0,300",             # not listed right now
     "6000,100000,2,30000,35000,4,12",      # exactly 12 hours: allowed
 ])
@@ -139,7 +139,7 @@ def test_defaults(files):
     global KEEP_DEFAULTS
     KEEP_DEFAULTS = True
     try:
-        for saved, version, expected in ((None, None, 6), (12, None, 6), (12, 2, 12), (20, None, 20)):
+        for saved, version, expected in ((None, None, 6), (12, None, 6), (12, 2, 6), (20, None, 6)):
             lua = lua51.LuaRuntime(unpack_returned_tuples=True)
             lua.execute(HARNESS)
             g = lua.globals()
@@ -148,7 +148,7 @@ def test_defaults(files):
             load_addon(lua, files)
             g.fire("ADDON_LOADED", "Magpie")
             assert g.MagpieDB.settings.minHours == expected, (saved, version, g.MagpieDB.settings.minHours)
-            assert g.MagpieDB.settingsVersion == 2
+            assert g.MagpieDB.settingsVersion == 3
     finally:
         KEEP_DEFAULTS = False
 
@@ -994,7 +994,7 @@ def main():
     leads = ns.Deals.FromPriceFile()
     assert [d.itemID for d in leads.values()] == [818, 2589, 6000]
     half = [d for d in leads.values() if d.itemID == 818][0]
-    assert half.score == half.profit * 0.5 and half.profit == 190000 - 60000
+    assert half.score == half.profit and half.profit == 190000 - 60000, "5 days or more is full confidence"
 
     g.slash("deals")
     text = g.output()
@@ -1021,17 +1021,18 @@ def main():
     assert "price data is 24.5 h old" in g.output()
     g.slash("status")
     text = g.output()
-    assert "flagging at 60% of market value" in text and "12+ hours of data" in text
+    assert "flagging at 60% of market value" in text and "usual price from the last 5 days (12+ snapshots)" in text
     g.slash("help")
     assert "/magpie deals" in g.output()
 
     # Settings can be read and changed in game.
     g.slash("set")
     text = g.output()
-    assert "discount = 40%" in text and "profit = 1g 00s 00c" in text and "hours = 12" in text, text
+    assert "discount = 40%" in text and "profit = 1g 00s 00c" in text and "hours =" not in text, text
     assert ns.Deals.Evaluate(774, 10000, 1)[1] == "not enough history"
     g.slash("set hours 5")
-    assert "hours is now 5" in g.output()
+    assert "no setting called hours" in g.output(), "how much history is needed is built in"
+    g.MagpieDB.settings.minHours = 5
     assert ns.Deals.Evaluate(774, 10000, 1).profit == 85000
     g.slash("set discount 95")
     assert "discount is now 95%" in g.output()
@@ -1040,13 +1041,14 @@ def main():
     assert "profit is now 50s 00c" in g.output() and g.MagpieDB.settings.minProfit == 5000
     g.slash("set spend 0")
     assert "spend needs a number from 1 to 1000000" in g.output()
-    g.slash("set hours lots")
+    g.slash("set spend lots")
     assert "needs a number" in g.output()
     g.slash("set colour 3")
     assert "no setting called colour" in g.output()
     g.slash("set defaults")
     assert "back to their defaults" in g.output()
-    assert g.MagpieDB.settings.minHours == 12 and g.MagpieDB.settings.maxPriceRatio == 0.6
+    assert g.MagpieDB.settings.maxPriceRatio == 0.6
+    g.MagpieDB.settings.minHours = 12
     assert g.MagpieDB.settings.minProfit == 10000 and g.MagpieDB.settings.maxSpendPerItem == 500000
 
     # An unsupported price file version is refused, not misread.
