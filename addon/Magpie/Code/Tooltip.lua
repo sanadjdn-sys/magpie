@@ -1,17 +1,29 @@
--- Adds Magpie's value and sell speed to item tooltips. It only reads the
--- price file and adds lines of text.
+-- Adds Magpie's value, what you paid and sell speed to item tooltips. It
+-- only reads the price file and Magpie's purchase record, and adds text.
 
 local _, ns = ...
 
 local Tooltip = {}
 ns.Tooltip = Tooltip
 
--- The lines to add for an item, as { left, right } pairs. Empty when the
--- price file does not know the item.
+-- What the player paid, from Magpie's record of purchases.
+local function paidLine(itemID)
+    local paid = ns.Ledger and ns.Ledger.Paid(itemID)
+    if not paid then return nil end
+    if paid.unsold > 0 then
+        return { "You paid", ("%s each (%d unsold)"):format(ns.FormatMoney(paid.each), paid.unsold) }
+    end
+    return { "Last bought for", ns.FormatMoney(paid.each) .. " each" }
+end
+
+-- The lines to add for an item, as { left, right } pairs. Empty when
+-- neither the price file nor the purchase record knows the item.
 function Tooltip.Lines(itemID)
     local record = itemID and ns.Data.Get(itemID)
-    if not record or record.marketValue <= 0 then return {} end
+    local paid = itemID and paidLine(itemID)
+    if not record or record.marketValue <= 0 then return paid and { paid } or {} end
     local lines = { { "Magpie value", ns.FormatMoney(record.marketValue) } }
+    if paid then lines[#lines + 1] = paid end
     if record.min and record.min > 0 then
         lines[#lines + 1] = { "Lowest listed", ns.FormatMoney(record.min) }
     end

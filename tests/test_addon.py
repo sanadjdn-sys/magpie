@@ -900,6 +900,16 @@ def test_polish(files):
     assert lines == [("Magpie value", "10g 00s 00c"), ("Lowest listed", "4g 00s 00c"),
                      ("Sells", "50.0 a day")], lines
     assert len(list(ns.Tooltip.Lines(424242).values())) == 0
+    # What was paid: the average of the units still unsold, else the latest price.
+    lua.execute("""MagpieDB.ledger = {
+        { t = clock, itemID = 2589, quantity = 2, cost = 80000, value = 100000, kind = "market" },
+        { t = clock, itemID = 2589, quantity = 1, cost = 50000, value = 100000, kind = "outside" },
+        { t = clock, itemID = 424242, quantity = 4, cost = 2000, value = 0, kind = "outside", left = 0 },
+    }""")
+    lines = [tuple(line.values()) for line in ns.Tooltip.Lines(2589).values()]
+    assert lines[1] == ("You paid", "4g 33s 33c each (3 unsold)"), lines
+    assert [tuple(l.values()) for l in ns.Tooltip.Lines(424242).values()] == [("Last bought for", "5s 00c each")]
+    g.MagpieDB.ledger = lua.table()
     g.hooks[1](g.tip, lua.eval("{ id = 2589 }"))
     assert list(g.tip.lines.values())[0] == "Magpie value=10g 00s 00c"
     settings.tooltipPrices = False
