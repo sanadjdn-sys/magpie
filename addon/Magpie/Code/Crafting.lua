@@ -102,7 +102,7 @@ function Crafting.Evaluate(recipe, settings)
     end
     if #priced == 0 then return nil, "materials not on the auction house" end
 
-    local income = math.floor(ns.Deals.NetSale(made.marketValue, settings) * recipe.amount)
+    local income = math.floor(ns.Deals.NetSale(made.marketValue, settings, recipe.itemID) * recipe.amount)
     local profit = income - cost
     if profit <= 0 or profit < cost * MARGIN then return nil, "not enough profit" end
     return {
