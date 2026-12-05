@@ -108,6 +108,26 @@ local function takeCost(itemID, quantity)
     return math.floor(cost + 0.5)
 end
 
+-- What the player paid for an item: units still unsold and their average
+-- cost each, or, when all have sold, the cost each of the latest purchase.
+-- Returns nil when no purchase of it was seen.
+function Ledger.Paid(itemID)
+    local units, cost, last = 0, 0, nil
+    for _, entry in ipairs(entries()) do
+        if entry.itemID == itemID and entry.quantity > 0 then
+            local each = entry.cost / entry.quantity
+            last = each
+            if entry.kind ~= "vendor" and unsold(entry) > 0 then
+                units = units + unsold(entry)
+                cost = cost + each * unsold(entry)
+            end
+        end
+    end
+    if units > 0 then return { unsold = units, each = math.floor(cost / units + 0.5) } end
+    if last then return { unsold = 0, each = math.floor(last + 0.5) } end
+    return nil
+end
+
 -- What is still waiting to be sold: units and what they cost.
 function Ledger.Holding()
     local units, cost = 0, 0
