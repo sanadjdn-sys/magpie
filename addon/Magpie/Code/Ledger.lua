@@ -46,7 +46,7 @@ end
 -- What an entry should bring in if it sells at the value recorded for it.
 local function expected(entry)
     if entry.kind == "vendor" then return entry.value * entry.quantity end
-    return ns.Deals.NetSale(entry.value, nil, entry.itemID) * entry.quantity
+    return ns.Deals.NetSale(entry.value) * entry.quantity
 end
 
 -- Totals for purchases made in the last `seconds` (all of them when nil).

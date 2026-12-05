@@ -74,7 +74,7 @@ local function resale(deal, rivalPrice, unit, quantity, settings)
     local price = deal.reference
     deal.now = rivalPrice -- the live price replaces the price file's
     if rivalPrice and rivalPrice - 1 < price then price = rivalPrice - 1 end
-    local profit = (ns.Deals.NetSale(price, settings, deal.itemID) - unit) * quantity
+    local profit = (ns.Deals.NetSale(price, settings) - unit) * quantity
     if profit < settings.minProfit then return nil end
     if price < deal.reference then
         deal.rivals = rivalPrice
@@ -130,7 +130,7 @@ local function onItemResults(itemKey)
             return fail(deal, "others are listed at " .. ns.FormatMoney(second) .. ", too little profit")
         end
         fresh.profit = profit
-        fresh.discount = ns.Deals.Off(best.unit, deal.reference, deal.itemID)
+        fresh.discount = math.max(0, 1 - best.unit / deal.reference)
     end
     deal.unitPrice, deal.quantity, deal.cost = best.unit, best.quantity, best.total
     deal.profit, deal.discount = fresh.profit, fresh.discount
@@ -197,7 +197,7 @@ local function onCommodityResults(itemID)
         profit = deal.reference * quantity - total
         if profit < settings.minProfit then return fail(deal, "gone (profit too small)") end
     elseif deal.kind == "watch" then
-        profit = ns.Deals.NetSale(deal.reference, settings, deal.itemID) * quantity - total
+        profit = ns.Deals.NetSale(deal.reference, settings) * quantity - total
     else
         -- The price to beat: where the stock still listed adds up to as many
         -- units as would be bought. A stray unit or two does not set it.
@@ -217,11 +217,7 @@ local function onCommodityResults(itemID)
     end
     deal.unitPrice, deal.quantity, deal.cost = total / quantity, quantity, total
     deal.profit = profit
-    if deal.kind == "market" or deal.kind == "watch" then
-        deal.discount = ns.Deals.Off(deal.unitPrice, deal.reference, deal.itemID, settings)
-    else
-        deal.discount = deal.reference > 0 and math.max(0, 1 - deal.unitPrice / deal.reference) or 0
-    end
+    deal.discount = deal.reference > 0 and math.max(0, 1 - deal.unitPrice / deal.reference) or 0
     deal.auctionID, deal.commodity = nil, true
     deal.stage = "ready"
     refresh()

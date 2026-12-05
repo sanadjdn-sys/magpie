@@ -340,10 +340,6 @@ local function showTooltip(row)
         end
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("Left-click to see every listing of it on the Buy tab.", 0.6, 0.6, 0.6)
-        if mode == "deals" and row.deal.deposit and row.deal.deposit > 0 then
-            GameTooltip:AddLine(("Profit and Off count a %s listing deposit. The game returns it if the auction sells."):format(
-                ns.FormatMoney(row.deal.deposit)), 0.6, 0.6, 0.6, true)
-        end
         if mode == "deals" and row.deal.rivals then
             GameTooltip:AddLine(("Others are listed at %s, so the profit assumes selling just under that, not at the 5-day average of %s."):format(
                 ns.FormatMoney(row.deal.rivals), ns.FormatMoney(row.deal.usual or row.deal.reference)), 1, 0.69, 0.25, true)
