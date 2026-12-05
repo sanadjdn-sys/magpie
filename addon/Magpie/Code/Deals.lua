@@ -7,41 +7,10 @@ local _, ns = ...
 local Deals = {}
 ns.Deals = Deals
 
--- The deposit for listing `quantity` of an item at the player's auction
--- length. The game works it out when it can; otherwise it is the share of
--- the vendor price the auction house takes for that length. 0 while the
--- game has not loaded the item. The game hands the deposit back when the
--- auction sells, so it is only lost on a listing that expires.
-local DEPOSIT_RATE = { [1] = 0.15, [2] = 0.30, [3] = 0.60 } -- 12 h, 24 h, 48 h
-function Deals.Deposit(itemID, quantity, settings)
-    settings = settings or ns.settings
-    quantity = quantity or 1
-    if not itemID then return 0 end
-    local duration = settings.postDuration or 2
-    local fn = C_AuctionHouse and C_AuctionHouse.CalculateCommodityDeposit
-    if type(fn) == "function" then
-        local ok, cost = pcall(fn, itemID, duration, quantity)
-        if ok and type(cost) == "number" and cost >= 0 then return cost end
-    end
-    if not (C_Item and C_Item.GetItemInfo) then return 0 end
-    local ok, _, _, _, _, _, _, _, _, _, _, sellPrice = pcall(C_Item.GetItemInfo, itemID)
-    if not ok or type(sellPrice) ~= "number" or sellPrice <= 0 then return 0 end
-    return math.floor(sellPrice * quantity * (DEPOSIT_RATE[duration] or DEPOSIT_RATE[2]))
-end
-
--- What one unit is expected to bring in after the auction house's share,
--- and, given the item, after one listing's deposit.
-function Deals.NetSale(marketValue, settings, itemID)
+-- What one unit is expected to bring in after the auction house's share.
+function Deals.NetSale(marketValue, settings)
     settings = settings or ns.settings
     return math.floor(marketValue * (1 - settings.auctionCut)) - settings.depositPerUnit
-        - Deals.Deposit(itemID, 1, settings)
-end
-
--- How far under the reference price a unit is, counting the deposit as
--- part of what it costs to flip.
-function Deals.Off(unitPrice, reference, itemID, settings)
-    if not reference or reference <= 0 then return 0 end
-    return math.max(0, 1 - (unitPrice + Deals.Deposit(itemID, 1, settings)) / reference)
 end
 
 -- Judges one listing.
@@ -70,8 +39,8 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
         return {
             kind = "watch", itemID = itemID, unitPrice = unitPrice, quantity = quantity,
             cost = cost, reference = reference, target = target,
-            profit = known and (Deals.NetSale(reference, settings, itemID) - unitPrice) * quantity or 0,
-            discount = Deals.Off(unitPrice, reference, itemID, settings),
+            profit = known and (Deals.NetSale(reference, settings) - unitPrice) * quantity or 0,
+            discount = math.max(0, 1 - unitPrice / reference),
             days = known and record.days or 0, hours = known and record.hours or 0,
             score = 1e12 - unitPrice / target, sold = ns.Data.SoldPerDay(itemID),
             exact = known and record.exact or nil,
@@ -105,12 +74,10 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
     local now = not live and not record.exact and record.going and record.going > 0 and record.going or nil
     local reference = now and now < average and now or average
 
-    -- The deposit counts as part of the price: it is paid to relist.
-    local deposit = Deals.Deposit(itemID, 1, settings)
-    local ratio = (unitPrice + deposit) / reference
+    local ratio = unitPrice / reference
     if ratio > settings.maxPriceRatio then return nil, "not cheap enough" end
 
-    local profit = (Deals.NetSale(reference, settings, itemID) - unitPrice) * quantity
+    local profit = (Deals.NetSale(reference, settings) - unitPrice) * quantity
     if profit < settings.minProfit then return nil, "profit too small" end
 
     -- Cheap, but hardly anyone buys it: left out, and counted by the scan.
@@ -122,7 +89,7 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
     return {
         kind = "market", itemID = itemID, unitPrice = unitPrice, quantity = quantity,
         cost = cost, reference = reference, average = average, now = now, profit = profit,
-        discount = 1 - ratio, deposit = deposit * quantity, days = record.days, hours = record.hours,
+        discount = 1 - ratio, days = record.days, hours = record.hours,
         score = profit * confidence, sold = sold, exact = record.exact,
     }
 end

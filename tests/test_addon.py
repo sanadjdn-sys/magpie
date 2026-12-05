@@ -413,42 +413,6 @@ def test_going(files):
     assert [d.itemID for d in ns.Deals.FromPriceFile().values()] == [3, 4, 1]
 
 
-def test_deposit(files):
-    """The listing deposit is counted in Profit and Off."""
-    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
-    lua.execute(HARNESS)
-    g = lua.globals()
-    lua.execute(f"""MagpieAppData = {{ version = 2, generated = clock, region = "eu", houses = {{
-        [114] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}" }} }} }}""")
-    lua.execute("""C_Item.GetItemInfo = function(id)
-        if id == 2589 then return "x", nil, 1, 1, 1, "", "", 1, "", 1, 10000 end
-    end""")
-    ns = load_addon(lua, files)
-    g.fire("ADDON_LOADED", "Magpie")
-    s = ns.settings
-    # 24 h (the default) takes 30% of the 1g vendor price; 12 h 15%, 48 h 60%.
-    assert ns.Deals.Deposit(2589, 1) == 3000 and ns.Deals.Deposit(2589, 4) == 12000
-    s.postDuration = 1
-    assert ns.Deals.Deposit(2589, 1) == 1500
-    s.postDuration = 3
-    assert ns.Deals.Deposit(2589, 1) == 6000
-    s.postDuration = 2
-    assert ns.Deals.Deposit(818, 1) == 0 and ns.Deals.Deposit(None, 1) == 0, "unknown vendor price: no deposit"
-
-    deal = ns.Deals.Evaluate(2589, 40000)
-    assert deal.profit == int(100000 * 0.95) - 3000 - 40000
-    assert abs(deal.discount - (1 - 43000 / 100000)) < 1e-9 and deal.deposit == 3000
-    # The deposit can tip a listing over the price limit (60% of usual).
-    assert ns.Deals.Evaluate(2589, 58000)[1] == "not cheap enough"
-    assert ns.Deals.Evaluate(818, 60000).profit == int(200000 * 0.95) - 60000
-
-    # The game's own figure wins when it gives one.
-    lua.execute("C_AuctionHouse.CalculateCommodityDeposit = function(id, duration, n) return 250 * n * duration end")
-    assert ns.Deals.Deposit(2589, 2) == 1000
-    lua.execute("C_AuctionHouse.CalculateCommodityDeposit = function() return nil end")
-    assert ns.Deals.Deposit(2589, 1) == 3000, "no answer from the game: the vendor-price share"
-
-
 def test_auto_scan(files):
     """The auto-scan setting: paced, quiet, and only while the Deals tab is up."""
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
@@ -515,7 +479,7 @@ def test_auto_scan(files):
     ns.UI.Toggle()
     assert not ns.UI.IsShown() and ns.UI.AutoScan() is False
     ns.UI.Toggle()
-    assert ns.UI.AutoScan() is True and count("SendBrowseQuery") == 3
+    assert ns.Scanner.IsScanning() and count("SendBrowseQuery") == 3, "showing the window scans when due"
     g.fire("AUCTION_HOUSE_CLOSED")
     lua.execute("clock = clock + 600")
     assert ns.UI.AutoScan() is False and count("SendBrowseQuery") == 3
@@ -523,7 +487,8 @@ def test_auto_scan(files):
     # Another window's search during a scan: the scan is dropped and the
     # deals from the last full scan stay up.
     g.fire("AUCTION_HOUSE_SHOW")
-    assert ns.UI.AutoScan() is True and ns.Scanner.IsScanning()
+    ns.UI.AutoScan()
+    assert ns.Scanner.IsScanning(), "opening the auction house with auto-scan on scans"
     before = [d.itemID for d in ns.Scanner.Deals().values()]
     assert before == [2589]
     lua.execute("ah.browse = {}")
@@ -540,13 +505,45 @@ def test_auto_scan(files):
     lua.execute("clock = clock + 600")
     g.fire("AUCTION_HOUSE_CLOSED")
 
-    # A refused scan waits out the pause too.
+    # Coming back to Magpie: the auto-scan picks up after the short pause,
+    # not the full minute, and right away once that has passed.
     g.fire("AUCTION_HOUSE_SHOW")
+    lua.execute("clock = clock + 600")
+    ns.UI.AutoScan()
+    assert ns.Scanner.IsScanning()
+    finish()
+    ns.UI.Hide()
+    lua.execute(f"clock = clock + {int(ns.Scanner.RETURN_PAUSE) - 1}")
+    sent = count("SendBrowseQuery")
+    ns.UI.Show()
+    assert count("SendBrowseQuery") == sent and not ns.Scanner.IsScanning(), "tab-hopping cannot flood the game"
+    lua.execute("clock = clock + 1")
+    assert ns.UI.AutoScan() is True
+    finish()
+    ns.UI.Hide()
+    lua.execute(f"clock = clock + {int(ns.Scanner.RETURN_PAUSE)}")
+    ns.UI.Show()
+    assert ns.Scanner.IsScanning() and count("SendBrowseQuery") == sent + 2, "scans as soon as Magpie is back"
+    finish()
+    # A scan another window cut short resumes after the short pause too.
+    lua.execute(f"clock = clock + {int(ns.Scanner.AUTO_PAUSE)}")
+    assert ns.UI.AutoScan() is True
+    g.C_AuctionHouse.SendBrowseQuery(lua.table())
+    assert not ns.Scanner.IsScanning() and ns.UI.AutoScan() is False
+    lua.execute(f"clock = clock + {int(ns.Scanner.RETURN_PAUSE)}")
+    assert ns.UI.AutoScan() is True
+    finish()
+    lua.execute("clock = clock + 600")
+    g.fire("AUCTION_HOUSE_CLOSED")
+
+    # A refused scan waits out the pause too.
     lua.execute("local real = C_AuctionHouse.SendBrowseQuery; C_AuctionHouse.SendBrowseQuery = function() error('throttled') end; restore = function() C_AuctionHouse.SendBrowseQuery = real end")
-    assert ns.UI.AutoScan() is False and ns.Scanner.AutoDue() is False
+    g.fire("AUCTION_HOUSE_SHOW")
+    ns.UI.AutoScan()
+    assert not ns.Scanner.IsScanning() and ns.Scanner.AutoDue() is False
     g.restore()
     assert ns.UI.AutoScan() is False
-    lua.execute("clock = clock + 60")
+    lua.execute(f"clock = clock + {int(ns.Scanner.RETURN_PAUSE)}")
     assert ns.UI.AutoScan() is True
 
 
@@ -1540,7 +1537,6 @@ def main():
 
     test_scan_and_buy(files)
     test_going(files)
-    test_deposit(files)
     test_auto_scan(files)
     test_outside_purchases(files)
     test_item_names(files)

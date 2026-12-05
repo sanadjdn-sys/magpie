@@ -219,6 +219,7 @@ local function onOtherSearch()
     if not run or sending then return end
     state.run = nil
     state.rested = now()
+    state.cut = true -- the auto-scan picks up again as soon as Magpie is back
     if not run.auto then
         ns.Print("scan stopped: another auction house search took over. The last results are kept.")
     end
@@ -232,6 +233,16 @@ end
 -- Seconds an automatic scan waits after the last scan ended or was refused.
 local AUTO_PAUSE = 60
 Scanner.AUTO_PAUSE = AUTO_PAUSE
+-- The shorter wait when the player comes back to Magpie, or when another
+-- window cut a scan short: long enough that hopping between tabs cannot
+-- flood the game with requests.
+local RETURN_PAUSE = 10
+Scanner.RETURN_PAUSE = RETURN_PAUSE
+
+-- Called when the Magpie window is shown again.
+function Scanner.Returned()
+    state.back = true
+end
 
 -- Whether the auto-scan setting may start another scan now. It only runs
 -- with the auction house open and the player at the keyboard, and it leaves
@@ -243,7 +254,8 @@ function Scanner.AutoDue()
         local ok, away = pcall(UnitIsAFK, "player")
         if ok and away then return false end
     end
-    return not state.rested or now() - state.rested >= AUTO_PAUSE
+    local pause = (state.back or state.cut) and RETURN_PAUSE or AUTO_PAUSE
+    return not state.rested or now() - state.rested >= pause
 end
 
 -- Returns true, or false and a short reason. `auto` marks a scan started
@@ -262,6 +274,7 @@ function Scanner.Start(auto)
         return false, "the game refused the scan (" .. tostring(err) .. ")"
     end
     state.run = { started = now(), pages = 0, auto = auto or nil }
+    state.back, state.cut = nil, nil
     changed("progress")
     return true
 end
