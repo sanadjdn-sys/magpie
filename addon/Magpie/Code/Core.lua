@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.12.0"
+ns.version = "0.12.1"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -16,7 +16,7 @@ ns.defaults = {
     minSalesPerDay = 0.3,    -- skip items selling slower than this, once sell speed is known
     minHours = 6,            -- price snapshots needed before an item is judged at all (fixed)
     auctionCut = 0.05,       -- share the auction house keeps on a sale
-    depositPerUnit = 0,      -- listing deposit to subtract, per unit
+    depositPerUnit = 0,      -- extra cost to subtract per unit; the real deposit is worked out per item
     maxSpendPerItem = 500000, -- never flag a single purchase above this (50g)
     maxDataAgeHours = 6,     -- warn when the price file is older than this
     dealsShown = 15,
