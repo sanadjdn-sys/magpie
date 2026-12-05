@@ -899,7 +899,9 @@ function UI.Show()
     UI.Place()
     window:Show()
     if docked then selectTab(true) end
+    ns.Scanner.Returned()
     UI.Refresh()
+    UI.AutoScan()
     return true
 end
 

@@ -479,7 +479,7 @@ def test_auto_scan(files):
     ns.UI.Toggle()
     assert not ns.UI.IsShown() and ns.UI.AutoScan() is False
     ns.UI.Toggle()
-    assert ns.UI.AutoScan() is True and count("SendBrowseQuery") == 3
+    assert ns.Scanner.IsScanning() and count("SendBrowseQuery") == 3, "showing the window scans when due"
     g.fire("AUCTION_HOUSE_CLOSED")
     lua.execute("clock = clock + 600")
     assert ns.UI.AutoScan() is False and count("SendBrowseQuery") == 3
@@ -487,7 +487,8 @@ def test_auto_scan(files):
     # Another window's search during a scan: the scan is dropped and the
     # deals from the last full scan stay up.
     g.fire("AUCTION_HOUSE_SHOW")
-    assert ns.UI.AutoScan() is True and ns.Scanner.IsScanning()
+    ns.UI.AutoScan()
+    assert ns.Scanner.IsScanning(), "opening the auction house with auto-scan on scans"
     before = [d.itemID for d in ns.Scanner.Deals().values()]
     assert before == [2589]
     lua.execute("ah.browse = {}")
@@ -504,13 +505,45 @@ def test_auto_scan(files):
     lua.execute("clock = clock + 600")
     g.fire("AUCTION_HOUSE_CLOSED")
 
-    # A refused scan waits out the pause too.
+    # Coming back to Magpie: the auto-scan picks up after the short pause,
+    # not the full minute, and right away once that has passed.
     g.fire("AUCTION_HOUSE_SHOW")
+    lua.execute("clock = clock + 600")
+    ns.UI.AutoScan()
+    assert ns.Scanner.IsScanning()
+    finish()
+    ns.UI.Hide()
+    lua.execute(f"clock = clock + {int(ns.Scanner.RETURN_PAUSE) - 1}")
+    sent = count("SendBrowseQuery")
+    ns.UI.Show()
+    assert count("SendBrowseQuery") == sent and not ns.Scanner.IsScanning(), "tab-hopping cannot flood the game"
+    lua.execute("clock = clock + 1")
+    assert ns.UI.AutoScan() is True
+    finish()
+    ns.UI.Hide()
+    lua.execute(f"clock = clock + {int(ns.Scanner.RETURN_PAUSE)}")
+    ns.UI.Show()
+    assert ns.Scanner.IsScanning() and count("SendBrowseQuery") == sent + 2, "scans as soon as Magpie is back"
+    finish()
+    # A scan another window cut short resumes after the short pause too.
+    lua.execute(f"clock = clock + {int(ns.Scanner.AUTO_PAUSE)}")
+    assert ns.UI.AutoScan() is True
+    g.C_AuctionHouse.SendBrowseQuery(lua.table())
+    assert not ns.Scanner.IsScanning() and ns.UI.AutoScan() is False
+    lua.execute(f"clock = clock + {int(ns.Scanner.RETURN_PAUSE)}")
+    assert ns.UI.AutoScan() is True
+    finish()
+    lua.execute("clock = clock + 600")
+    g.fire("AUCTION_HOUSE_CLOSED")
+
+    # A refused scan waits out the pause too.
     lua.execute("local real = C_AuctionHouse.SendBrowseQuery; C_AuctionHouse.SendBrowseQuery = function() error('throttled') end; restore = function() C_AuctionHouse.SendBrowseQuery = real end")
-    assert ns.UI.AutoScan() is False and ns.Scanner.AutoDue() is False
+    g.fire("AUCTION_HOUSE_SHOW")
+    ns.UI.AutoScan()
+    assert not ns.Scanner.IsScanning() and ns.Scanner.AutoDue() is False
     g.restore()
     assert ns.UI.AutoScan() is False
-    lua.execute("clock = clock + 60")
+    lua.execute(f"clock = clock + {int(ns.Scanner.RETURN_PAUSE)}")
     assert ns.UI.AutoScan() is True
 
 
