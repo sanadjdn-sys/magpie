@@ -42,14 +42,16 @@ end
 -- A price to post at. Just under the lowest listing when that listing is
 -- near or above the usual price; the usual price when the lowest listing is
 -- a dump (which is often the very bargain just bought).
-function Sell.Suggest(record)
+-- `lowest` is the newest lowest listing (from a scan) when known.
+function Sell.Suggest(record, lowest)
     local unit = step()
     local price = record.marketValue
-    if record.min and record.min > 0 and record.min >= record.marketValue * KEEP_CLOSE then
+    local min = lowest or record.min
+    if min and min > 0 and min >= record.marketValue * KEEP_CLOSE then
         -- Undercut by the chosen share of the price, and by at least the
         -- smallest step the game allows.
         local share = (ns.settings and ns.settings.undercutPercent or 0) / 100
-        price = record.min - math.max(unit, math.floor(record.min * share))
+        price = min - math.max(unit, math.floor(min * share))
     end
     price = math.floor(price / unit) * unit
     return math.max(unit, price)
@@ -87,10 +89,12 @@ function Sell.Refresh()
                 local record = ns.Data.Get(info.itemID, Sell.VersionFromLink(info.hyperlink))
                 if record and record.marketValue > 0 then
                     local quantity = info.stackCount or 1
-                    local price = Sell.Suggest(record)
+                    -- Gear versions are priced by the file alone.
+                    local lowest = not record.exact and ns.Data.Lowest(info.itemID) or record.min
+                    local price = Sell.Suggest(record, lowest)
                     list[#list + 1] = {
                         bag = bag, slot = slot, itemID = info.itemID, quantity = quantity,
-                        price = price, value = record.marketValue, lowest = record.min,
+                        price = price, value = record.marketValue, lowest = lowest,
                         exact = record.exact, sold = ns.Data.SoldPerDay(info.itemID),
                         post = quantity, total = price * quantity, stage = "found",
                     }

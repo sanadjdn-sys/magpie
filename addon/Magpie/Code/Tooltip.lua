@@ -24,12 +24,20 @@ function Tooltip.Lines(itemID)
     if not record or record.marketValue <= 0 then return paid and { paid } or {} end
     local lines = { { "Magpie value", ns.FormatMoney(record.marketValue) } }
     if paid then lines[#lines + 1] = paid end
-    if record.min and record.min > 0 then
-        lines[#lines + 1] = { "Lowest listed", ns.FormatMoney(record.min) }
+    local lowest, _, source = ns.Data.Lowest(itemID)
+    if lowest then
+        lines[#lines + 1] = { source == "scan" and "Lowest listed (your scan)" or "Lowest listed",
+            ns.FormatMoney(lowest) }
     end
     local sold = ns.Data.SoldPerDay(itemID)
     if sold then
         lines[#lines + 1] = { "Sells", ("%.1f a day"):format(sold) }
+    end
+    -- Only where the price file found a clear daily pattern.
+    local hours = ns.Data.TimeOfDay(itemID)
+    if hours then
+        lines[#lines + 1] = { "Cheapest around", ("%02d:00 (%+d%%)"):format(hours.cheap, hours.cheapPct) }
+        lines[#lines + 1] = { "Dearest around", ("%02d:00 (%+d%%)"):format(hours.dear, hours.dearPct) }
     end
     return lines
 end

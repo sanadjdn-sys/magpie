@@ -709,7 +709,7 @@ def test_risk_and_undercuts(files):
     text = g.output()
     assert "undercut: |Hitem:2589|h[Linen Cloth]|h x10 on Zach, yours 5g 00s 00c, lowest now 3g 00s 00c." in text, text
     assert "price file" not in text.split("undercut:")[1].split("\n")[0]
-    assert "Lowest prices from the last scan" in ns.Auctions.StatusLine()
+    assert "Lowest prices from your last scan" in ns.Auctions.StatusLine()
 
     # The cheapest listing being the player's own is not an undercut.
     lua.execute('ah.browse[1].minPrice = 50000')
@@ -725,6 +725,57 @@ def test_risk_and_undercuts(files):
     ns.settings.undercutAlerts = False
     assert ns.Auctions.Alert() == 0
     print("risk and undercuts: ok")
+
+
+def test_fresh_prices(files):
+    """Scans keep lowest prices fresher than the file; daily patterns on tooltips."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    g = lua.globals()
+    lua.execute(f"""MagpieAppData = {{ version = 2, generated = clock, region = "eu", houses = {{
+        [114] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}",
+            timeOfDay = "2589,4,-12,20,9;1210,23,-3,0,-1" }} }} }}""")
+    ns = load_addon(lua, files)
+    g.fire("ADDON_LOADED", "Magpie")
+
+    hours = ns.Data.TimeOfDay(2589)
+    assert (hours.cheap, hours.cheapPct, hours.dear, hours.dearPct) == (4, -12, 20, 9)
+    assert ns.Data.TimeOfDay(818) is None
+    lines = {l[1]: l[2] for l in ns.Tooltip.Lines(2589).values()}
+    assert lines["Cheapest around"] == "04:00 (-12%)" and lines["Dearest around"] == "20:00 (+9%)", lines
+    assert "Cheapest around" not in {l[1] for l in ns.Tooltip.Lines(818).values()}
+
+    # Before any scan the file's lowest price is used.
+    assert tuple(ns.Data.Lowest(2589)) == (40000, 50, "file")
+    assert lines["Lowest listed"] == "4g 00s 00c"
+    # A full scan replaces it, everywhere it is shown.
+    g.fire("AUCTION_HOUSE_SHOW")
+    lua.execute("""ah.browse = {
+        { itemKey = { itemID = 2589, itemLevel = 1, itemSuffix = 0 }, minPrice = 95000, totalQuantity = 12 },
+        { itemKey = { itemID = 818, itemLevel = 1, itemSuffix = 0 }, minPrice = 70000, totalQuantity = 1 },
+        { itemKey = { itemID = 818, itemLevel = 1, itemSuffix = 501 }, minPrice = 50000, totalQuantity = 1 },
+    }""")
+    assert ns.Scanner.Start() is True
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    g.page()
+    assert not ns.Scanner.IsScanning()
+    assert tuple(ns.Data.Lowest(2589)) == (95000, 12, "scan")
+    assert ns.Data.Lowest(818)[2] == "file", "gear in several versions keeps the file's price"
+    lines = {l[1]: l[2] for l in ns.Tooltip.Lines(2589).values()}
+    assert lines["Lowest listed (your scan)"] == "9g 50s 00c", lines
+    record = ns.Data.Get(2589)
+    assert ns.Sell.Suggest(record, ns.Data.Lowest(2589)[0]) == 94900, "undercuts the scan's lowest"
+
+    # Kept between sessions, and the price file wins once it is newer.
+    saved = g.MagpieDB.live
+    assert saved.house == 114 and "2589,95000,12" in saved.text
+    ns2 = load_addon(lua, files)
+    g.fire("ADDON_LOADED", "Magpie")
+    assert ns2.Data.Lowest(2589)[2] == "scan"
+    lua.execute("clock = clock + 600; MagpieAppData.houses[114].snapshot = clock")
+    ns2.Data.Load()
+    assert ns2.Data.Lowest(2589)[2] == "file"
+    print("fresh prices: ok")
 
 
 def test_outside_purchases(files):
@@ -1824,6 +1875,7 @@ def main():
     test_auto_scan(files)
     test_scan_stalls(files)
     test_risk_and_undercuts(files)
+    test_fresh_prices(files)
     test_outside_purchases(files)
     test_item_names(files)
     test_versions_and_sales(files)

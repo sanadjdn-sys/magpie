@@ -42,7 +42,7 @@ end
 -- same Check and Buy steps work on it.
 local function entry(itemID, want, target, key)
     local record = ns.Data.Get(itemID)
-    local listed = record and (record.min or 0) or 0
+    local listed = ns.Data.Lowest(itemID) or 0
     return {
         kind = "shop", itemID = itemID, itemKey = key or itemKey(itemID),
         want = want or 1, quantity = want or 1, target = target,

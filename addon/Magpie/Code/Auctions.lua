@@ -13,8 +13,6 @@ ns.Auctions = Auctions
 local list = {}
 local loading = false
 local loadedAt
-local live = {}      -- [itemID] = lowest price seen by the last full scan
-local liveAt         -- time() of that scan
 local alerted = {}   -- [auction key] = the lowest price already alerted about
 
 -- Every character's auctions are kept in the shared saved variables, so
@@ -87,12 +85,10 @@ function Auctions.Stored()
 end
 
 -- The lowest price listed for an item: from the last scan when it saw the
--- item, else from the price file. Also says which.
+-- item and is newer than the price file, else the file's. Also says which.
 local function lowest(itemID)
-    if live[itemID] then return live[itemID], "scan" end
-    local record = ns.Data.Get(itemID)
-    if record and record.min and record.min > 0 then return record.min, "file" end
-    return nil
+    local price, _, source = ns.Data.Lowest(itemID)
+    return price, source
 end
 Auctions.Lowest = lowest
 
@@ -160,24 +156,13 @@ end
 -- undercut check. Gear listed in several versions is left to the file,
 -- since one lowest price says little about one version.
 function Auctions.FromScan(results)
-    local found, keys = {}, {}
-    for _, row in ipairs(results or {}) do
-        local key = row.itemKey
-        if key and key.itemID and row.minPrice and row.minPrice > 0 then
-            keys[key.itemID] = (keys[key.itemID] or 0) + 1
-            if not found[key.itemID] or row.minPrice < found[key.itemID] then
-                found[key.itemID] = row.minPrice
-            end
-        end
-    end
-    live, liveAt = {}, time()
-    for itemID, price in pairs(found) do
-        if keys[itemID] == 1 then live[itemID] = price end
-    end
+    ns.Data.SetLive(results)
+    local stored = Auctions.Stored()
     for _, entry in ipairs(list) do
-        if not entry.sold and live[entry.itemID] then
-            entry.lowest = live[entry.itemID]
-            entry.undercut = entry.lowest < entry.unit
+        local price = not entry.sold and lowest(entry.itemID)
+        if price then
+            entry.lowest = price
+            entry.undercut = price < entry.unit and not ours(entry.itemID, price, stored)
         end
     end
     return Auctions.Alert()
@@ -331,7 +316,9 @@ function Auctions.StatusLine()
         return "Press the Auctions tab at the auction house to list your auctions."
     end
     if total == 0 then return "You have no auctions up." end
-    local source = liveAt and ("the last scan, %d min ago"):format(math.floor((time() - liveAt) / 60))
+    local scanAge, fileAge = ns.Data.LiveAge(), ns.Data.Age()
+    local source = scanAge and (not fileAge or scanAge < fileAge)
+        and ("your last scan, %d min ago"):format(math.floor(scanAge / 60))
         or ("the price file, %s old"):format(ns.Data.AgeText())
     return ("%d auctions: %d undercut, %d sold. Lowest prices from %s."):format(total, undercut, sold, source)
 end
