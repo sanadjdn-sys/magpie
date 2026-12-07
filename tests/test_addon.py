@@ -1558,6 +1558,13 @@ def test_shop_and_auctions(files):
     g.output()
     g.fire("AUCTION_CANCELED", 71)
     assert "cancelled your auction" in g.output() and tuple(ns.Auctions.Counts()) == (2, 0, 1)
+    # The game says the same when a buyer takes one: that is a sale, not a cancel.
+    g.fire("AUCTION_CANCELED", 72)
+    text = g.output()
+    assert "cancelled" not in text and "sold [" in text or "sold |H" in text, text
+    assert tuple(ns.Auctions.Counts()) == (2, 0, 2)
+    assert any(s.id == 72 for s in g.MagpieDB.sales.values())
+    lua.execute("table.remove(MagpieDB.sales)")  # the checks below count from the owned list alone
 
     # Sales tracking: real income and profit, each sale counted once.
     g.fire("OWNED_AUCTIONS_UPDATED")
@@ -1703,6 +1710,11 @@ def test_shop_and_auctions(files):
     assert not ns.UI.IsShown(), "Magpie steps aside for the Buy page"
     assert count("StartCommoditiesPurchase") + count("PlaceBid") == bought, "it only searches"
     assert ns.UI.Browse(lua.eval("{ itemID = 424242 }"))[1].startswith("the game has not sent")
+    # Where the game can open one item's own page, that is used: the exact item.
+    lua.execute("opened = {}; function AuctionHouseFrame:SelectBrowseResult(result) opened[#opened + 1] = result.itemKey end")
+    assert ns.UI.Browse(lua.eval("{ itemID = 2589, itemKey = { itemID = 2589, itemLevel = 5 } }")) is True
+    assert g.opened[1].itemID == 2589 and g.opened[1].itemLevel == 5 and len(list(g.searches.values())) == 1
+    lua.execute("AuctionHouseFrame.SelectBrowseResult = nil")
     g.fire("AUCTION_HOUSE_CLOSED")
     assert not ns.UI.IsShown() and not ns.UI.IsDocked()
     lua.execute("AuctionHouseFrame.shown = false")

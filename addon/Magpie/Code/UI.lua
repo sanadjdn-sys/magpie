@@ -1075,11 +1075,25 @@ function UI.Place()
     return docked
 end
 
--- From a click on a row: shows the game's own Buy page searching for that
--- item's name, so every listing of it can be seen. It only searches.
+-- From a click on a row: shows the game's own Buy page with every listing
+-- of exactly that item. It only searches.
 function UI.Browse(entry)
     local frame = auctionHouse()
     if not frame then return false, "open the auction house first" end
+    -- A scan still asking for pages would have the game drop the search
+    -- and leave the scan's rows up, so it is stopped first.
+    if ns.Scanner.IsScanning() then ns.Scanner.OnOtherSearch() end
+    -- The game's own page for one item, opened by its item key: the exact
+    -- item, never others whose names match the words.
+    local key = entry.itemKey
+    if not key and C_AuctionHouse and C_AuctionHouse.MakeItemKey then
+        local ok, made = pcall(C_AuctionHouse.MakeItemKey, entry.itemID)
+        if ok and type(made) == "table" then key = made end
+    end
+    if key and frame.SelectBrowseResult then
+        if docked then UI.Hide() end
+        if pcall(frame.SelectBrowseResult, frame, { itemKey = key }) then return true end
+    end
     local name = ns.ItemName(entry.itemID)
     if not name then return false, "the game has not sent that item's name yet, try again" end
     local bar = frame.SearchBar
