@@ -222,6 +222,7 @@ local function onPage()
     local run = state.run
     if not run then return end
     run.pages = run.pages + 1
+    run.heard, run.nudged = now(), nil
     local okFull, full = api("HasFullBrowseResults")
     if not okFull then return finish("the game did not answer") end
     if full then return finish("complete") end
@@ -247,8 +248,43 @@ local function onOtherSearch()
     changed("scan")
 end
 Scanner.OnOtherSearch = onOtherSearch
-if hooksecurefunc and C_AuctionHouse and C_AuctionHouse.SendBrowseQuery then
-    pcall(hooksecurefunc, C_AuctionHouse, "SendBrowseQuery", function() onOtherSearch() end)
+-- The game's Buy page also fills the browse list with the player's
+-- favourites when it opens, which replaces a scan's pages the same way.
+for _, name in ipairs({ "SendBrowseQuery", "SearchForFavorites" }) do
+    if hooksecurefunc and C_AuctionHouse and C_AuctionHouse[name] then
+        pcall(hooksecurefunc, C_AuctionHouse, name, function() onOtherSearch() end)
+    end
+end
+
+-- A scan waits on the game for every page. A page request can be dropped
+-- (the game throttles requests, or another window asked for something at
+-- the same moment), and then no answer ever comes. So a quiet scan asks
+-- for the next page once more, and one that stays quiet is stopped with a
+-- message instead of hanging. The last full results stay up either way.
+local NUDGE_SECONDS = 10
+local STALL_SECONDS = 30
+Scanner.NUDGE_SECONDS, Scanner.STALL_SECONDS = NUDGE_SECONDS, STALL_SECONDS
+
+function Scanner.Watch()
+    local run = state.run
+    if not run then return end
+    local quiet = now() - run.heard
+    if quiet >= STALL_SECONDS then
+        state.cut = true -- an auto-scan tries again after the short pause
+        return finish("the game stopped sending pages. The last results are kept; press Scan to try again")
+    end
+    if quiet >= NUDGE_SECONDS and not run.nudged then
+        run.nudged = true
+        local okFull, full = api("HasFullBrowseResults")
+        if okFull and full and run.pages > 0 then return finish("complete") end
+        if run.pages == 0 then
+            sending = true
+            api("SendBrowseQuery", { searchString = "", sorts = {}, filters = {}, itemClassFilters = {} })
+            sending = false
+        else
+            api("RequestMoreBrowseResults")
+        end
+    end
 end
 
 -- Seconds an automatic scan waits after the last scan ended or was refused.
@@ -283,7 +319,14 @@ end
 -- by the auto-scan setting instead of a click.
 function Scanner.Start(auto)
     if not state.open then return false, "open the auction house first" end
-    if state.run then return false, "a scan is already running" end
+    if state.run then
+        -- A second click while pages are still coming in changes nothing.
+        -- One on a scan that has gone quiet starts it over.
+        if now() - state.run.heard < NUDGE_SECONDS / 2 then
+            return false, ("a scan is already running (page %d)"):format(state.run.pages)
+        end
+        state.run = nil
+    end
     if ns.Data.Count() == 0 then return false, "no price data loaded" end
     sending = true
     local ok, err = api("SendBrowseQuery", {
@@ -294,7 +337,7 @@ function Scanner.Start(auto)
         state.rested = now() -- a refused scan waits out the pause as well
         return false, "the game refused the scan (" .. tostring(err) .. ")"
     end
-    state.run = { started = now(), pages = 0, auto = auto or nil }
+    state.run = { started = now(), heard = now(), pages = 0, auto = auto or nil }
     state.back, state.cut = nil, nil
     changed("progress")
     return true
@@ -365,6 +408,14 @@ function Scanner.Remove(deal)
 end
 
 local frame = CreateFrame("Frame")
+frame.magpieScanner = true
+local waited = 0
+frame:SetScript("OnUpdate", function(_, elapsed)
+    waited = waited + (elapsed or 0)
+    if waited < 1 then return end
+    waited = 0
+    Scanner.Watch()
+end)
 for _, event in ipairs({
     "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED",
     "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED",
