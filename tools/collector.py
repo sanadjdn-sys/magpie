@@ -172,13 +172,27 @@ def reduce_snapshot(rows):
     return reduced
 
 
+DEPTH = 3  # units of stock that make a price the going one
+
+
+def depth_price(offers):
+    """The price of the DEPTH-th cheapest unit of sorted (price, quantity) offers."""
+    running = 0
+    for price, quantity in offers:
+        running += quantity
+        if running >= DEPTH:
+            return price
+    return offers[0][0]  # too little stock for depth: the cheapest one to beat
+
+
 def going_values(rows):
     """{item id: what the item is going for right now, next to its cheapest listing}.
 
     The cheapest listing is the one a flipper would buy, so it is set aside.
-    The going price is the average of the few cheapest listings that are
-    left: what the bought item would have to be listed around to sell. Items
-    with no other listing are left out.
+    The going price is where the stock that is left gets some depth: the
+    price of its DEPTH-th cheapest unit. A lone cheap listing does not set
+    it and the dear listings above do not lift it. Items with no other
+    listing are left out.
     """
     listings = {}
     for row in rows:
@@ -195,7 +209,7 @@ def going_values(rows):
         rest = offers[1:]
         if not rest:
             continue
-        going[item_id] = cheapest_average(rest)
+        going[item_id] = depth_price(rest)
     return going
 
 
@@ -511,7 +525,7 @@ def write_appdata(data_dir, houses):
         "-- Price data comes from Blizzard's Game Data API. Magpie is not affiliated with or endorsed by Blizzard.",
         "-- Prices are in copper. Item fields: id,marketValue,days,min,low,quantity,hours",
         "-- versions: the same fields per gear version, keyed id:bonus. sales: id,units sold per day x10.",
-        "-- going: id,average price of the 5 cheapest other listings (items with more than one listing).",
+        "-- going: id,price of the 3rd cheapest unit of the other listings (items with more than one listing).",
         "MagpieAppData = {",
         f"  version = {APPDATA_VERSION},",
         f"  generated = {int(time.time())},",

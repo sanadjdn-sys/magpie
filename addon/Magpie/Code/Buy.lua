@@ -66,21 +66,28 @@ function Buy.Check(deal)
     return true
 end
 
--- What a flip can realistically be sold for: the usual price, or just under
--- what others have listed if that is lower. `rivalPrice` is the price the
--- player would have to beat, taken from the live listings left after buying.
--- Returns nil when that leaves too little profit.
+-- What a flip can realistically be sold for, from the live listings.
+-- `rivalPrice` is the price the player would have to beat, from the
+-- listings left after buying. Quick: sold just under that. Hold: sold at
+-- the 5-day average. Returns the safer profit of the two, or nil when
+-- neither pays enough.
 local function resale(deal, rivalPrice, unit, quantity, settings)
-    local price = deal.reference
-    deal.now = rivalPrice -- the live price replaces the price file's
-    if rivalPrice and rivalPrice - 1 < price then price = rivalPrice - 1 end
-    local profit = (ns.Deals.NetSale(price, settings) - unit) * quantity
-    if profit < settings.minProfit then return nil end
-    if price < deal.reference then
+    local average = deal.usual or deal.reference
+    deal.now, deal.stale = rivalPrice, nil -- the live price replaces the price file's
+    deal.hold = (ns.Deals.NetSale(average, settings) - unit) * quantity
+    deal.quick = rivalPrice and (ns.Deals.NetSale(rivalPrice - 1, settings) - unit) * quantity or nil
+    deal.offAvg = 1 - unit / average
+    deal.offNow = rivalPrice and 1 - unit / rivalPrice or nil
+    if deal.hold < settings.minProfit and (not deal.quick or deal.quick < settings.minProfit) then
+        return nil
+    end
+    local price = average
+    if rivalPrice and rivalPrice - 1 < price then
+        price = rivalPrice - 1
         deal.rivals = rivalPrice
         deal.reference = price
     end
-    return profit
+    return (ns.Deals.NetSale(price, settings) - unit) * quantity
 end
 
 -- An item's listings arrived: find the cheapest buyout and judge it again
@@ -131,6 +138,7 @@ local function onItemResults(itemKey)
         end
         fresh.profit = profit
         fresh.discount = math.max(0, 1 - best.unit / deal.reference)
+        deal.score = math.max(deal.quick or deal.hold, deal.hold)
     end
     deal.unitPrice, deal.quantity, deal.cost = best.unit, best.quantity, best.total
     deal.profit, deal.discount = fresh.profit, fresh.discount

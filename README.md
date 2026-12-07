@@ -113,8 +113,13 @@ stack. The suggestion is just under the lowest listing when that listing is
 near or above the usual price, and the usual price otherwise.
 `/magpie sell` and `/magpie post <n> [gold]` do the same from chat.
 
-The list has columns for the item, its price, the usual price, the
-discount, the profit and how many sell a day. Clicking a column heading
+The list has columns for the item and its price; **Now**, what the other
+listings go for (the 3rd cheapest unit after the one you'd buy, from the
+hourly price file, grey with a ~ when the listings have changed since, and
+live after Check) and how far under it the price is; the **5-day** average
+and how far under that; **Quick**, the profit from relisting at Now, and
+**Hold**, the profit from waiting for the 5-day average; and how many sell a
+day. An item shows when either Quick or Hold clears your settings. Clicking a column heading
 sorts by it. Right-click a row to put that item on the skip list, which
 keeps it out of every later scan (`/magpie skip clear` undoes all skips).
 Away from the auction house the window floats and remembers where it was

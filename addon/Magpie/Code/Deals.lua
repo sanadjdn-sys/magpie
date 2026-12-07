@@ -66,19 +66,27 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
     local sold = ns.Data.SoldPerDay(itemID)
     if sold == nil and ns.Data.HasSales() then sold = 0 end -- measured, and none left the house
 
-    -- What it can be sold for. With other listings up, that is what they
-    -- sit at now; the 5-day average only when that is lower, so one
-    -- overpriced listing cannot invent a profit. With nothing else listed
-    -- the 5-day average is all there is to go on.
+    -- Two ways to sell it. Quick: list it with the others up now, at the
+    -- going price. Hold: wait for the 5-day average. It is a deal when
+    -- either way is cheap enough and pays. With nothing else listed only
+    -- holding is known.
     local average = record.marketValue
     local now = not live and not record.exact and record.going and record.going > 0 and record.going or nil
+    local hold = (Deals.NetSale(average, settings) - unitPrice) * quantity
+    local quick = now and (Deals.NetSale(now, settings) - unitPrice) * quantity or nil
+    local cheapHold = unitPrice / average <= settings.maxPriceRatio
+    local cheapQuick = now and unitPrice / now <= settings.maxPriceRatio
+    if not cheapHold and not cheapQuick then return nil, "not cheap enough" end
+    if not (cheapHold and hold >= settings.minProfit)
+        and not (cheapQuick and quick >= settings.minProfit) then
+        return nil, "profit too small"
+    end
+
+    -- The safer of the two prices is what the rest of Magpie goes by.
     local reference = now and now < average and now or average
-
     local ratio = unitPrice / reference
-    if ratio > settings.maxPriceRatio then return nil, "not cheap enough" end
-
     local profit = (Deals.NetSale(reference, settings) - unitPrice) * quantity
-    if profit < settings.minProfit then return nil, "profit too small" end
+    local best = quick and math.max(quick, hold) or hold
 
     -- Cheap, but hardly anyone buys it: left out, and counted by the scan.
     if sold and sold < settings.minSalesPerDay then return nil, "sells too slowly" end
@@ -89,8 +97,9 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
     return {
         kind = "market", itemID = itemID, unitPrice = unitPrice, quantity = quantity,
         cost = cost, reference = reference, average = average, now = now, profit = profit,
-        discount = 1 - ratio, days = record.days, hours = record.hours,
-        score = profit * confidence, sold = sold, exact = record.exact,
+        quick = quick, hold = hold, offNow = now and 1 - unitPrice / now, offAvg = 1 - unitPrice / average,
+        discount = math.max(0, 1 - ratio), days = record.days, hours = record.hours,
+        score = best * confidence, sold = sold, exact = record.exact,
     }
 end
 

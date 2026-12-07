@@ -120,6 +120,14 @@ function Scanner.Evaluate(results, settings)
             if deal then
                 deal.itemKey = key
                 deal.listed = row.totalQuantity
+                -- Now comes from the hourly price file. When the cheapest
+                -- price or the number listed differs from the file's, the
+                -- listings have moved since and Now may be out of date.
+                local record = deal.now and ns.Data.Get(key.itemID)
+                if record and (row.minPrice ~= record.min
+                    or (row.totalQuantity and row.totalQuantity ~= record.quantity)) then
+                    deal.stale = true
+                end
                 -- Several versions of one item id share an average unless
                 -- the price file knew this exact version.
                 deal.variants = deal.exact and 1 or variants[key.itemID]
