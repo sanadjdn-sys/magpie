@@ -337,10 +337,20 @@ frame:SetScript("OnEvent", function(_, event, auctionID)
     elseif event == "AUCTION_HOUSE_CLOSED" then
         loading = false
     else
+        -- The game says an auction is gone both when it was cancelled and
+        -- when a buyer took it. Only one Magpie was asked to cancel is a
+        -- cancel; any other is a sale, recorded for the Profit tab.
         for index, entry in ipairs(list) do
             if entry.auctionID == auctionID or (auctionID == nil and entry.stage == "cancelling") then
-                table.remove(list, index)
-                ns.Print(("cancelled your auction of %s. It is in your mailbox."):format(ns.ItemLabel(entry.itemID)))
+                if entry.stage == "cancelling" then
+                    table.remove(list, index)
+                    ns.Print(("cancelled your auction of %s. It is in your mailbox."):format(ns.ItemLabel(entry.itemID)))
+                elseif not entry.sold then
+                    entry.sold, entry.undercut, entry.stage = true, false, "sold"
+                    ns.Ledger.Sold(entry.auctionID, entry.itemID, entry.quantity, entry.unit * entry.quantity)
+                    ns.Print(("sold %s x%d for %s. The gold is in your mailbox."):format(
+                        ns.ItemLabel(entry.itemID), entry.quantity, ns.FormatMoney(entry.unit * entry.quantity)))
+                end
                 save()
                 break
             end
