@@ -20,12 +20,12 @@ local function api(name, ...)
     return pcall(fn, ...)
 end
 
--- Some clients only accept whole silver; the game says which.
+-- The game only posts whole silver. A price with copper in it is dropped
+-- without a word, so every price is rounded down to silver, 1s at least.
 local function step()
-    local ok, copper = api("SupportsCopperValues")
-    if ok and copper == false then return 100 end
-    return 1
+    return 100
 end
+Sell.STEP = 100
 
 -- The version id of random-stat gear, read from the item link when it has
 -- exactly one bonus id.
@@ -163,6 +163,14 @@ local function fail(entry, message)
     return false, message
 end
 
+local function posted(entry)
+    entry.stage = "posted"
+    if pending and pending.entry == entry then pending = nil end
+    ns.Print(("posted %s x%d at %s each."):format(
+        ns.ItemLabel(entry.itemID), entry.post, ns.FormatMoney(entry.price)))
+    refresh()
+end
+
 -- Seconds to wait for the game to confirm a post before saying so.
 local ANSWER_SECONDS = 6
 Sell.ANSWER_SECONDS = ANSWER_SECONDS
@@ -176,7 +184,14 @@ local function awaitAnswer(entry)
     if not (C_Timer and C_Timer.After) then return end
     local id = posts
     C_Timer.After(ANSWER_SECONDS, function()
-        if entry.stage == "sent" and entry.post_id == id then
+        if entry.stage ~= "sent" or entry.post_id ~= id then return end
+        -- The bag slot tells whether it went up even when no event came.
+        local _, itemInfo = bagApi()
+        local ok, info = pcall(itemInfo, entry.bag, entry.slot)
+        local left = ok and type(info) == "table" and info.itemID == entry.itemID and (info.stackCount or 1) or 0
+        if left <= entry.quantity - entry.post then
+            posted(entry)
+        else
             fail(entry, "the game did not answer. Try posting it from the auction house's own Sell tab")
         end
     end)
@@ -289,11 +304,7 @@ frame:SetScript("OnEvent", function(_, event, code)
     local entry = sentEntry()
     if not entry then return end
     if event == "AUCTION_HOUSE_AUCTION_CREATED" then
-        entry.stage = "posted"
-        if pending and pending.entry == entry then pending = nil end
-        ns.Print(("posted %s x%d at %s each."):format(
-            ns.ItemLabel(entry.itemID), entry.post, ns.FormatMoney(entry.price)))
-        refresh()
+        posted(entry)
     elseif event == "AUCTION_HOUSE_POST_WARNING" then
         -- The game wants the post confirmed, as its own Sell tab would ask.
         if pending and pending.entry == entry then
