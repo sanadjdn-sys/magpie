@@ -585,6 +585,64 @@ def test_auto_scan(files):
     assert ns.UI.AutoScan() is True
 
 
+def test_scan_stalls(files):
+    """A scan whose pages stop coming asks again once, then stops with a message."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    g = lua.globals()
+    lua.execute(f"""MagpieAppData = {{ version = 2, generated = clock, region = "eu", houses = {{
+        [114] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}" }} }} }}""")
+    ns = load_addon(lua, files)
+    g.fire("ADDON_LOADED", "Magpie")
+    count = lambda name: len(list(g.calls(name).values()))
+    lua.execute("""ah.browse = {
+        { itemKey = { itemID = 2589, itemLevel = 1, itemSuffix = 0 }, minPrice = 40000, totalQuantity = 3 },
+        { itemKey = { itemID = 818, itemLevel = 1, itemSuffix = 0 }, minPrice = 60000, totalQuantity = 1 },
+        { itemKey = { itemID = 1210, itemLevel = 1, itemSuffix = 0 }, minPrice = 90000, totalQuantity = 9 },
+    }""")
+    g.fire("AUCTION_HOUSE_SHOW")
+    watcher = lua.eval("function() for _, f in ipairs(frames) do if rawget(f, 'magpieScanner') then return f end end end")()
+    tick = lambda seconds: (lua.execute(f"clock = clock + {seconds}"), watcher.scripts.OnUpdate(watcher, 1.0))
+
+    # The first page never comes: the query is sent once more, then given up.
+    assert ns.Scanner.Start() is True
+    tick(ns.Scanner.NUDGE_SECONDS - 1)
+    assert count("SendBrowseQuery") == 1 and ns.Scanner.IsScanning()
+    tick(1)
+    assert count("SendBrowseQuery") == 2 and ns.Scanner.IsScanning(), "asked again, once"
+    tick(5)
+    assert count("SendBrowseQuery") == 2
+    g.output()
+    tick(ns.Scanner.STALL_SECONDS)
+    assert not ns.Scanner.IsScanning() and "stopped sending pages" in g.output()
+
+    # A dropped page request: the next page is asked for again and the scan ends.
+    assert ns.Scanner.Start() is True
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert count("RequestMoreBrowseResults") == 1
+    tick(ns.Scanner.NUDGE_SECONDS)
+    assert count("RequestMoreBrowseResults") == 2
+    g.page()
+    assert not ns.Scanner.IsScanning() and "scan finished: 3 items" in g.output()
+
+    # Scan pressed again while pages flow is refused; on a quiet scan it restarts.
+    assert ns.Scanner.Start() is True
+    sent = count("SendBrowseQuery")
+    assert ns.Scanner.Start()[1].startswith("a scan is already running")
+    lua.execute(f"clock = clock + {ns.Scanner.NUDGE_SECONDS // 2}")
+    assert ns.Scanner.Start() is True and count("SendBrowseQuery") == sent + 1
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    g.page()
+    assert not ns.Scanner.IsScanning()
+
+    # The game's Buy page showing favourites takes the browse list over.
+    lua.execute("C_AuctionHouse.SearchForFavorites = function() end")
+    assert ns.Scanner.Start() is True
+    ns.Scanner.OnOtherSearch()
+    assert not ns.Scanner.IsScanning() and "another auction house search" in g.output()
+    print("scan stalls: ok")
+
+
 def test_outside_purchases(files):
     """Purchases made in another auction house window feed the profit tracker."""
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
@@ -1086,7 +1144,7 @@ def test_polish(files):
     # The screen flash: two fading pulses, then it hides itself.
     flashing = lua.eval("""function()
         local found = {}
-        for _, f in ipairs(frames) do if f.scripts.OnUpdate and rawget(f, 'autoScan') ~= true then found[#found + 1] = f end end
+        for _, f in ipairs(frames) do if f.scripts.OnUpdate and rawget(f, 'autoScan') ~= true and not rawget(f, 'magpieScanner') then found[#found + 1] = f end end
         return found
     end""")
     glow = list(flashing().values())
@@ -1680,6 +1738,7 @@ def main():
     test_going(files)
     test_graph(files)
     test_auto_scan(files)
+    test_scan_stalls(files)
     test_outside_purchases(files)
     test_item_names(files)
     test_versions_and_sales(files)
