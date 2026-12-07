@@ -79,7 +79,7 @@ def main():
     many = [{"item": {"id": 5}, "buyout": p, "quantity": 1} for p in (70, 72, 74, 76, 78)]
     many += [{"item": {"id": 5}, "buyout": 190, "quantity": 1}] * 60
     assert collector.reduce_snapshot(many)[5] == [70, 74, 65]
-    assert collector.going_values(many)[5] == (72 + 74 + 76 + 78 + 190) // 5
+    assert collector.going_values(many)[5] == 76, "the 3rd cheapest unit after the one bought"
     assert collector.median([5, 1, 9]) == 5 and collector.median([1, 3]) == 2
 
     # Gear versions get their own entry next to the plain item id.
@@ -95,8 +95,8 @@ def main():
     assert collector.encode_versions(market, {"9:501": [100, 100, 1]}) == (
         "9:501,120,3,100,100,1,30;9:502,900,2,0,0,0,20;10:7,5,1,0,0,0,1")
 
-    # The going price: the cheapest listing set aside, then the average of
-    # the 5 cheapest left. An item with one listing has none.
+    # The going price: the cheapest listing set aside, then the price of the
+    # 3rd cheapest unit left, or the cheapest left when there are fewer. An item with one listing has none.
     going = collector.going_values([
         {"item": {"id": 1}, "unit_price": 50, "quantity": 1},
         {"item": {"id": 1}, "unit_price": 113, "quantity": 29},
@@ -106,8 +106,8 @@ def main():
         {"item": {"id": 3}, "buyout": 700, "quantity": 1},
         {"item": {"id": 3}, "buyout": 900, "quantity": 1},
     ])
-    assert going == {1: 141, 3: 800}, going
-    assert collector.encode_going(going) == "1,141;3,800"
+    assert going == {1: 113, 3: 700}, going
+    assert collector.encode_going(going) == "1,113;3,700"
 
     # Sell speed: what left the auction house between two snapshots.
     before = collector.index_rows([

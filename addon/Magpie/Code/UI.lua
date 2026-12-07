@@ -16,12 +16,14 @@ local BUTTON_WIDTH = 120
 
 -- The columns of the deals list. `width` is in pixels.
 local COLUMNS = {
-    { key = "name", title = "Item", width = 214, align = "LEFT" },
-    { key = "price", title = "Price", width = 64, align = "RIGHT" },
-    { key = "now", title = "Now", width = 64, align = "RIGHT" },
-    { key = "average", title = "5-day", width = 64, align = "RIGHT" },
-    { key = "discount", title = "Off", width = 38, align = "RIGHT" },
-    { key = "profit", title = "Profit", width = 64, align = "RIGHT" },
+    { key = "name", title = "Item", width = 154, align = "LEFT" },
+    { key = "price", title = "Price", width = 56, align = "RIGHT" },
+    { key = "now", title = "Now", width = 56, align = "RIGHT" },
+    { key = "offNow", title = "Off", width = 34, align = "RIGHT" },
+    { key = "average", title = "5-day", width = 56, align = "RIGHT" },
+    { key = "offAvg", title = "Off", width = 34, align = "RIGHT" },
+    { key = "quick", title = "Quick", width = 56, align = "RIGHT" },
+    { key = "hold", title = "Hold", width = 56, align = "RIGHT" },
     { key = "sold", title = "Sells/day", width = 58, align = "RIGHT" },
 }
 UI.Columns = COLUMNS
@@ -103,6 +105,12 @@ local function soldText(sold)
     return sold >= 10 and ("%d"):format(sold) or ("%.1f"):format(sold)
 end
 
+-- A profit in green, or a loss in red.
+local function money(copper)
+    if copper < 0 then return "|cffff6060-" .. ns.ShortMoney(-copper) .. "|r" end
+    return "|cff40e040" .. ns.ShortMoney(copper) .. "|r"
+end
+
 -- The text for each column of a deal's row, keyed like COLUMNS.
 function UI.Cells(deal)
     local name = itemName(deal.itemID)
@@ -126,16 +134,33 @@ function UI.Cells(deal)
     -- Now: what the other listings sit at, from the hourly price file and
     -- then from the live listings once checked. Amber when a check found
     -- them under the 5-day average. A dash when nothing else is listed.
+    -- Grey when the listings have changed since the price file was made.
     local now = deal.now and ns.ShortMoney(deal.now) or "-"
-    if deal.rivals then now = "|cffffb040" .. now .. "|r" end
+    if deal.rivals then
+        now = "|cffffb040" .. now .. "|r"
+    elseif deal.stale and deal.now then
+        now = "|cff909090~" .. now .. "|r"
+    end
+    local average = deal.average or deal.usual or deal.reference
+    -- Market deals carry both profits. Other kinds (vendor, watched) have
+    -- one profit, shown under Hold, and one price, under 5-day.
+    local quick, hold = deal.quick, deal.hold
+    if deal.kind ~= "market" then quick, hold = nil, deal.profit end
+    local offAvg = deal.offAvg
+    if offAvg == nil then offAvg = deal.discount end
     return {
         name = name,
         price = ns.ShortMoney(deal.unitPrice),
         now = now,
-        average = ns.ShortMoney(deal.average or deal.usual or deal.reference),
-        discount = ("%d%%"):format(percent(deal.discount)),
-        profit = "|cff40e040" .. ns.ShortMoney(deal.profit) .. "|r",
+        offNow = deal.offNow and ("%d%%"):format(percent(deal.offNow)) or "",
+        average = ns.ShortMoney(average),
+        offAvg = ("%d%%"):format(percent(offAvg)),
+        quick = quick and money(quick) or "-",
+        hold = hold and money(hold) or "-",
         sold = deal.kind == "vendor" and "" or soldText(deal.sold),
+        -- Kept for chat and older callers.
+        discount = ("%d%%"):format(percent(deal.discount)),
+        profit = money(deal.profit),
     }
 end
 
@@ -340,8 +365,12 @@ local function showTooltip(row)
         end
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("Left-click to see every listing of it on the Buy tab.", 0.6, 0.6, 0.6)
+        if mode == "deals" and row.deal.stale and not row.deal.rivals then
+            GameTooltip:AddLine(("Now comes from the price file, %s old, and the listings have changed since. Press Check for the live price."):format(
+                ns.Data.AgeText()), 0.6, 0.6, 0.6, true)
+        end
         if mode == "deals" and row.deal.rivals then
-            GameTooltip:AddLine(("Others are listed at %s, so the profit assumes selling just under that, not at the 5-day average of %s."):format(
+            GameTooltip:AddLine(("Others are listed at %s. Quick assumes selling just under that; Hold waits for the 5-day average of %s."):format(
                 ns.FormatMoney(row.deal.rivals), ns.FormatMoney(row.deal.usual or row.deal.reference)), 1, 0.69, 0.25, true)
         end
         if mode == "deals" then

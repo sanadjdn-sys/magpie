@@ -244,8 +244,13 @@ def test_scan_and_buy(files):
     assert ns.Buy.Check(first) is True
     assert first.reference == 200000 and first.rivals is None, "each check starts from the usual price"
     g.fire("ITEM_SEARCH_RESULTS_UPDATED", first.itemKey)
-    assert first.stage == "failed" and "others are listed at 6g 20s 00c" in first.note
-    assert ns.Buy.Active() is None
+    # A quick flip loses money now, but holding for the 5-day average pays.
+    assert first.stage == "ready" and first.quick == int(61999 * 0.95) - 60000
+    assert first.hold == int(200000 * 0.95) - 60000 and first.now == 62000
+    cells = ns.UI.Cells(first)
+    assert cells.quick.startswith("|cffff6060-") and cells.hold.startswith("|cff40e040")
+    assert cells.offNow == "3%" and cells.offAvg == "70%"
+    ns.Buy.Reset()
 
     # A real deal: the cheapest buyout that is not the player's own.
     lua.execute("""ah.items[2589] = {
@@ -401,7 +406,13 @@ def test_going(files):
     assert cells.now == "11g 30s" and cells.average == "16g 90s"
 
     # Cheap against the average but not against the others: not a deal.
-    assert ns.Deals.Evaluate(2, 100000)[1] == "not cheap enough"
+    # ... but a hold: shown with both profits, so the player can choose.
+    held = ns.Deals.Evaluate(2, 100000)
+    assert held.quick == int(113000 * 0.95) - 100000 and held.hold == int(169000 * 0.95) - 100000
+    assert held.profit == held.quick and held.score == held.hold
+    assert abs(held.offNow - (1 - 100000 / 113000)) < 1e-9 and abs(held.offAvg - (1 - 100000 / 169000)) < 1e-9
+    # Cheap against neither: not a deal.
+    assert ns.Deals.Evaluate(2, 110000)[1] == "not cheap enough"
     # The others are dearer than the average: the average stands.
     dear = ns.Deals.Evaluate(3, 30000)
     assert dear.reference == 100000 and dear.now == 900000 and dear.average == 100000
@@ -410,7 +421,15 @@ def test_going(files):
     assert alone.reference == 100000 and alone.now is None and ns.UI.Cells(alone).now == "-"
     # A live check prices against the live listings instead.
     assert ns.Deals.Evaluate(2, 100000, 1, None, None, None, True).reference == 169000
-    assert [d.itemID for d in ns.Deals.FromPriceFile().values()] == [3, 4, 1]
+    # Listings that moved since the price file was made mark Now as stale.
+    same = ns.Scanner.Evaluate(lua.eval("""{ { itemKey = { itemID = 1, itemLevel = 1, itemSuffix = 0 },
+        minPrice = 50000, totalQuantity = 35 } }"""))[0][1]
+    assert same.now == 113000 and not same.stale and ns.UI.Cells(same).now == "11g 30s"
+    moved = ns.Scanner.Evaluate(lua.eval("""{ { itemKey = { itemID = 1, itemLevel = 1, itemSuffix = 0 },
+        minPrice = 50000, totalQuantity = 40 } }"""))[0][1]
+    assert moved.stale and ns.UI.Cells(moved).now == "|cff909090~11g 30s|r"
+    assert [d.itemID for d in ns.Deals.FromPriceFile().values()] == [3, 1, 4, 2], \
+        [d.itemID for d in ns.Deals.FromPriceFile().values()]
 
 
 def test_auto_scan(files):
@@ -789,7 +808,7 @@ def test_layout(files):
     row_height = int(re.search(r"local ROW_HEIGHT = (\d+)", source).group(1))
     columns_end = 12 + row_height + 2 + sum(widths) + 6 * (len(widths) - 1)
     button_start = 12 + (width - 24 - scroll - 6) - button
-    assert len(widths) == 7 and columns_end + 6 <= button_start, (columns_end, button_start)
+    assert len(widths) == 9 and columns_end + 6 <= button_start, (columns_end, button_start)
 
 
 def test_polish(files):
