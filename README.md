@@ -119,7 +119,7 @@ hourly price file, grey with a ~ when the listings have changed since, and
 live after Check) and how far under it the price is; the **5-day** average
 and how far under that; **Quick**, the profit from relisting at Now, and
 **Hold**, the profit from waiting for the 5-day average; and how many sell a
-day. An item shows when either Quick or Hold clears your settings.
+day. An item shows when Hold clears your settings, or when Quick does with a Now that is up to date and no more than 1.25 times the 5-day average (one dear listing is not a market).
 
 Every tab is a table with the same layout. Hovering a row, or any item
 tooltip, shows a graph of the item's lowest daily price over the last two
