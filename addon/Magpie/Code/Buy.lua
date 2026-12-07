@@ -90,6 +90,16 @@ local function resale(deal, rivalPrice, unit, quantity, settings)
     return (ns.Deals.NetSale(price, settings) - unit) * quantity
 end
 
+-- Every live search row of an item, for the one-seller risk flag.
+local function rows(getter, key, count)
+    local out = {}
+    for index = 1, count do
+        local ok, row = api(getter, key, index)
+        if ok and type(row) == "table" then out[#out + 1] = row end
+    end
+    return out
+end
+
 -- An item's listings arrived: find the cheapest buyout and judge it again
 -- with the real price.
 local function onItemResults(itemKey)
@@ -97,6 +107,7 @@ local function onItemResults(itemKey)
     if not deal or deal.stage ~= "checking"
         or not sameKey(deal.itemKey, itemKey, deal.kind == "shop") then return end
     local okN, count = api("GetNumItemSearchResults", deal.itemKey)
+    deal.topShare = ns.Risk.TopShare(rows("GetItemSearchResultInfo", deal.itemKey, okN and count or 0))
     local best, second -- the cheapest listing, and the price of the next one
     for index = 1, (okN and count or 0) do
         local ok, row = api("GetItemSearchResultInfo", deal.itemKey, index)
@@ -166,6 +177,7 @@ local function onCommodityResults(itemID)
         limit = deal.reference * settings.maxPriceRatio
     end
     local okN, count = api("GetNumCommoditySearchResults", itemID)
+    deal.topShare = ns.Risk.TopShare(rows("GetCommoditySearchResultInfo", itemID, okN and count or 0))
     local quantity, total = 0, 0
     local left, leftUnits = {}, 0 -- what stays listed after the purchase: { price, units }
     local taking = true

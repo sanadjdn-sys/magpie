@@ -184,6 +184,11 @@ local function finish(reason)
     state.run = nil
     state.rested = now()
     local ok, results = api("GetBrowseResults")
+    -- A full scan also says whether any of the player's auctions, on any
+    -- character, has been undercut.
+    if reason == "complete" and ok and type(results) == "table" and ns.Auctions then
+        ns.Auctions.FromScan(results)
+    end
     if run.auto then
         -- An automatic scan stays quiet: it only speaks up for new deals.
         if reason == "complete" and ok and type(results) == "table" then

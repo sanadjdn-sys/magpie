@@ -164,6 +164,21 @@ ones the price file shows as undercut, each with a **Cancel** button for
 that one auction. Sold auctions are recorded once, and `/magpie log` then
 shows real income and the real profit on things bought through Magpie.
 
+**Undercut alerts, on every character.** Each character's auctions are
+remembered in Magpie's saved variables (account-wide) when it opens the
+Auctions tab or posts through Magpie. After every full scan, and a few
+seconds after logging in (from the price file), Magpie says in chat which
+of them, on any character, something cheaper now undercuts, with a sound.
+Other characters' auctions show on the Auctions tab marked "on <name>".
+To repost, Cancel (the item goes to your mailbox) and post it again from the
+Sell tab. Nothing is cancelled or posted by itself. Turn the alerts off in
+the settings menu.
+
+**Risk flags.** Deals can carry amber words after the name: *thin* (under
+2 sold a day), *swings* (the daily low moved 2x or more over two weeks) and,
+after a Check, *1 seller* (one seller holds 60% or more of what is listed).
+The row's tooltip explains each.
+
 **Posting.** On the Sell tab the - and + buttons choose how many of a stack
 to post (shift moves five). `/magpie set length 1|2|3` picks 12, 24 or 48
 hour auctions and `/magpie set undercut <percent>` how far under the lowest

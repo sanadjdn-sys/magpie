@@ -643,6 +643,90 @@ def test_scan_stalls(files):
     print("scan stalls: ok")
 
 
+def test_risk_and_undercuts(files):
+    """Risk flags on deals, and undercut alerts for every character's auctions."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    g = lua.globals()
+    lua.execute(f"""MagpieAppData = {{ version = 2, generated = clock, region = "eu", houses = {{
+        [114] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}",
+            historyDays = "12-01,12-02,12-03,12-04,12-05",
+            history = "2589,100000,40000,90000,110000,95000;1210,90000,91000,92000,90000",
+            sales = "2589,1;1210,40" }} }} }}""")
+    lua.execute('who = "Zach"; UnitName = function() return who end; GetRealmName = function() return "Realm" end')
+    ns = load_addon(lua, files)
+    g.fire("ADDON_LOADED", "Magpie")
+    risk = ns.Risk
+
+    # Thin and swinging markets, from the price file.
+    flags = [f.key for f in risk.Flags(2589).values()]
+    assert flags == ["thin", "swings"], flags
+    assert list(risk.Flags(1210).values()) == [], "steady and busy: no flags"
+    assert risk.Tag(risk.Flags(2589)) == " |cffffa040thin, swings|r"
+    assert risk.Tag(risk.Flags(1210)) == ""
+    # One seller, from live listings a check fetched. The player's own rows count for nobody.
+    rows = lua.eval("""{ { quantity = 7, owners = { "Bob" }, totalNumberOfOwners = 1 },
+        { quantity = 2, owners = { "Ann" }, totalNumberOfOwners = 1 },
+        { quantity = 1, owners = { "Bob", "Ann" }, totalNumberOfOwners = 2 } }""")
+    assert risk.TopShare(rows) == 0.7
+    deal = lua.eval("{ sold = 40, topShare = 0.7 }")
+    assert [f.key for f in risk.Flags(1210, deal).values()] == ["seller"]
+    assert "70%" in risk.Flags(1210, deal)[1].text
+    assert risk.TopShare(lua.eval("{ { quantity = 1, owners = { 'Bob' } } }")) is None
+
+    # Zach's auctions are stored for every character to see.
+    g.fire("AUCTION_HOUSE_SHOW")
+    lua.execute("""ah.owned = {
+        { auctionID = 71, itemKey = { itemID = 2589 }, quantity = 10, buyoutAmount = 50000, status = 0, timeLeftSeconds = 40000 },
+        { auctionID = 72, itemKey = { itemID = 1210 }, quantity = 1, buyoutAmount = 90000, status = 0, timeLeftSeconds = 1800 },
+    }""")
+    ns.Auctions.Refresh()
+    g.fire("OWNED_AUCTIONS_UPDATED")
+    assert [(a.character, a.auctionID) for a in ns.Auctions.Stored().values()] == [
+        ("Zach-Realm", 71), ("Zach-Realm", 72)]
+    g.output()
+    assert ns.Auctions.Alert() == 1
+    text = g.output()
+    assert "undercut: |Hitem:2589|h[Linen Cloth]|h x10, yours 5g 00s 00c, lowest now 4g 00s 00c (price file" in text, text
+    assert "Sell tab" in text
+    assert ns.Auctions.Alert() == 0, "said once"
+
+    # On another character: Zach's auctions show and alert there too.
+    lua.execute('who = "Alt"; ah.owned = {}')
+    g.fire("OWNED_AUCTIONS_UPDATED")
+    rows = list(ns.Auctions.List().values())
+    assert [(r.character, r.auctionID, r.undercut, r.stage) for r in rows] == [
+        ("Zach-Realm", 71, True, "elsewhere"), ("Zach-Realm", 72, False, "elsewhere")]
+    assert ns.Auctions.ButtonLabel(rows[0]) is None and ns.Auctions.Cancel(rows[0])[1] == "nothing to cancel"
+    assert "on Zach" in ns.UI.TabCells.auctions(rows[0]).name
+    # A scan that finds it lower still says it again, naming the character.
+    lua.execute("""ah.browse = {
+        { itemKey = { itemID = 2589, itemLevel = 1, itemSuffix = 0 }, minPrice = 30000, totalQuantity = 3 },
+        { itemKey = { itemID = 1210, itemLevel = 1, itemSuffix = 0 }, minPrice = 90000, totalQuantity = 1 },
+    }""")
+    assert ns.Scanner.Start() is True
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    text = g.output()
+    assert "undercut: |Hitem:2589|h[Linen Cloth]|h x10 on Zach, yours 5g 00s 00c, lowest now 3g 00s 00c." in text, text
+    assert "price file" not in text.split("undercut:")[1].split("\n")[0]
+    assert "Lowest prices from the last scan" in ns.Auctions.StatusLine()
+
+    # The cheapest listing being the player's own is not an undercut.
+    lua.execute('ah.browse[1].minPrice = 50000')
+    assert ns.Scanner.Start() is True
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert len(list(ns.Auctions.Undercut().values())) == 0
+
+    # A post made through Magpie is stored, and auctions that ran out drop off.
+    ns.Auctions.Posted(80, 1210, 2, 95000, 1)
+    assert [(a.character, a.auctionID) for a in ns.Auctions.Stored().values()][0] == ("Alt-Realm", 80)
+    lua.execute("clock = clock + 11 * 3600")
+    assert [a.auctionID for a in ns.Auctions.Stored().values()] == [80, 71], "Zach's 30 min one ran out"
+    ns.settings.undercutAlerts = False
+    assert ns.Auctions.Alert() == 0
+    print("risk and undercuts: ok")
+
+
 def test_outside_purchases(files):
     """Purchases made in another auction house window feed the profit tracker."""
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
@@ -1739,6 +1823,7 @@ def main():
     test_graph(files)
     test_auto_scan(files)
     test_scan_stalls(files)
+    test_risk_and_undercuts(files)
     test_outside_purchases(files)
     test_item_names(files)
     test_versions_and_sales(files)
