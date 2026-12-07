@@ -62,11 +62,33 @@ def fake_urlopen(request, timeout=None):
     return FakeResponse({"auctions": rows}, state["stamp"])
 
 
+def test_time_of_day():
+    """Each item's price by hour against its own middle price; only real patterns kept."""
+    import tempfile
+    folder = tempfile.mkdtemp()
+    day = 86400
+    rates = {"1": 5, "2": 5, "3": 0.2}
+    for d in range(10):
+        for hour in range(24):
+            stamp = 1796000000 - (1796000000 % day) + d * day + hour * 3600
+            # Item 1 is 15% cheaper at 04:00 and 10% dearer at 20:00, every day.
+            one = 1000 * (0.85 if hour == 4 else 1.10 if hour == 20 else 1.0)
+            # Item 2 wobbles at random-looking hours with no daily pattern.
+            two = 1000 * (1.2 if (d * 7 + hour * 5) % 11 == 0 else 0.9 if (d * 3 + hour) % 13 == 0 else 1.0)
+            reduced = {1: [one, int(one), 50], 2: [two, int(two), 50], 3: [500, 400, 5], "1:7": [1, 1, 1]}
+            tod = collector.record_tod(folder, 114, stamp, reduced, {"1": 1000, "2": 1000, "3": 500}, rates)
+    assert set(tod) == {"1", "2"}, "slow sellers and gear versions are not followed"
+    patterns = collector.tod_patterns(tod)
+    assert patterns == {"1": (4, -15, 20, 10)}, patterns
+    assert collector.encode_tod(patterns) == "1,4,-15,20,10"
+    assert collector.tod_patterns({"9": [[10, 0, 0]] * 10}) == {}, "too few hours measured"
+
+
 def main():
     collector.urllib.request.urlopen = fake_urlopen
 
     # Reducing: unit prices, the low price (the 15% point of the stock, and
-    # never above the average of the 5 cheapest listings), bid-only rows skipped.
+    # never above the middle of the 5 cheapest listings), bid-only rows skipped.
     reduced = collector.reduce_snapshot([
         {"item": {"id": 1}, "unit_price": 10, "quantity": 10},
         {"item": {"id": 1}, "unit_price": 12, "quantity": 100},
@@ -74,13 +96,18 @@ def main():
         {"item": {"id": 2}, "buyout": 400, "quantity": 4},
         {"item": {"id": 3}, "bid": 5, "quantity": 1},
     ])
-    assert reduced == {1: [10, 24, 1000], 2: [100, 100, 4]}, reduced
+    assert reduced == {1: [10, 12, 1000], 2: [100, 100, 4]}, reduced
+    # One silly listing among the cheapest does not move it.
+    silly = [{"item": {"id": 6}, "buyout": p, "quantity": 1} for p in (100, 101, 102, 103)]
+    silly.append({"item": {"id": 6}, "buyout": 900000, "quantity": 100})
+    assert collector.reduce_snapshot(silly)[6] == [100, 102, 104], "an average would say 1801"
     # Loads of dear listings do not lift it: only the 5 cheapest count.
     many = [{"item": {"id": 5}, "buyout": p, "quantity": 1} for p in (70, 72, 74, 76, 78)]
     many += [{"item": {"id": 5}, "buyout": 190, "quantity": 1}] * 60
     assert collector.reduce_snapshot(many)[5] == [70, 74, 65]
     assert collector.going_values(many)[5] == 76, "the 3rd cheapest unit after the one bought"
     assert collector.median([5, 1, 9]) == 5 and collector.median([1, 3]) == 2
+    test_time_of_day()
 
     # Gear versions get their own entry next to the plain item id.
     reduced = collector.reduce_snapshot([
@@ -207,7 +234,7 @@ def main():
         assert len(daily) == collector.KEEP_DAYS
         assert len(os.listdir(os.path.join(data, "hours", "113"))) == collector.KEEP_HOUR_FILES
         market = collector.market_values(daily)
-        assert market["2589"] == (2000, 30, 30)
+        assert market["2589"] == (2000, collector.KEEP_DAYS, collector.KEEP_DAYS)
 
         # One house failing still publishes the other; both failing is an error.
         state.update(stamp=BASE + 40 * DAY, fail_house=114)
@@ -221,13 +248,13 @@ def main():
         assert app.houses[113].history.startswith("774,100,") and ";2447," in app.houses[113].history and len(app.houses[113].historyDays.split(",")) == 14, (app.houses[113].history[:80], app.houses[113].historyDays)
         house = app.houses[113]
         items = dict(part.split(",", 1) for part in house["items"].split(";"))
-        assert items["2589"] == "2000,30,2000,2000,2,30"
-        assert items["2447"] == "24,30,10,24,1000,30", items["2447"]
+        assert items["2589"] == "2000,14,2000,2000,2,14"
+        assert items["2447"] == "12,14,10,12,1000,14", items["2447"]
         assert house.count == len(items) == 3
         assert house.versions == "" and house.sales == "", "nothing sold in the canned data"
         stale = app.houses[114]
         assert stale.snapshot == BASE + 35 * DAY, "failed house keeps its old data"
-        assert "2589,2000,30,0,0,0,30" in stale["items"]
+        assert "2589,2000,14,0,0,0,14" in stale["items"]
         assert "secret" not in "\n".join(collector.summary)
 
     print("collector: all checks passed")

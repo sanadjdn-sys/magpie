@@ -52,8 +52,9 @@ part buys anything or changes anything in game.
 
 `tools/collector.py` runs every hour in the "Price collector" workflow. It
 downloads the auction snapshot for each configured house, reduces it to a
-lowest price, a low-end price and a quantity per item, and keeps 30 days of
-daily values. The result is published on the `data` branch:
+lowest price, a low-end price and a quantity per item, and keeps 14 days of
+daily values. The low-end price of an hour is never above the median of the
+5 cheapest listings, so one silly listing cannot move it. The result is published on the `data` branch:
 
 - `seen/` and `sales/` hold the last snapshot's auction ids and the units
   that left the house per day, which give the sell speed.
@@ -61,6 +62,12 @@ daily values. The result is published on the `data` branch:
   (the median of the last 5 daily values, lowered to the middle price that listings actually left the house at once 3 units have been seen going), the days and hourly snapshots of
   data behind it, and the latest lowest price, low-end price and quantity. Prices are in copper.
 - `daily/` and `hours/` hold the history the next run builds on.
+- `tod/` holds, per item selling at least once a day, how far each hour of
+  the day sits from the item's own middle price of the last 24 hours, fading
+  over about two weeks. Where the cheapest and dearest hours are at least 8%
+  apart and well outside the day-to-day noise, `AppData.lua` carries them
+  (`timeOfDay`, UTC hours) and the addon's item tooltip shows "Cheapest
+  around" and "Dearest around" in local time.
 
 The `data` branch is a single commit that each run replaces, so the
 repository does not grow.
@@ -174,6 +181,11 @@ To repost, Cancel (the item goes to your mailbox) and post it again from the
 Sell tab. Nothing is cancelled or posted by itself. Turn the alerts off in
 the settings menu.
 
+**Fresher lowest prices.** Every full scan's lowest prices are kept in the
+saved variables and used, until a newer price file arrives, for "Lowest
+listed" on tooltips, the Sell tab's suggested price, the Shop tab and the
+undercut alerts.
+
 **Risk flags.** Deals can carry amber words after the name: *thin* (under
 2 sold a day), *swings* (the daily low moved 2x or more over two weeks) and,
 after a Check, *1 seller* (one seller holds 60% or more of what is listed).
@@ -220,7 +232,7 @@ Check then keeps only the units that really are cheap.
 
 Price data comes from Blizzard Entertainment's Game Data API and is provided
 as is. Magpie is a free fan project. It is not affiliated with or endorsed by
-Blizzard Entertainment. No price history older than 30 days is kept, and the
+Blizzard Entertainment. No price history older than 14 days is kept, and the
 project collects no personal data.
 
 ### Tests

@@ -12,6 +12,7 @@ local items = {}   -- [itemID] = { marketValue, days, min, low, quantity, hours 
 local versions = {} -- ["itemID:bonus"] = "marketValue,days,min,low,quantity,hours", parsed when asked for
 local sales = {}    -- [itemID] = units sold per day
 local history, historyDays = {}, {} -- [itemID] = "v1,v2,...", parsed when asked for; day labels
+local tod = {}      -- [itemID] = "cheapHour,pct,dearHour,pct" (UTC hours)
 local count = 0
 local house, snapshot
 
@@ -76,7 +77,7 @@ end
 function Data.Load(appData)
     appData = appData or MagpieAppData
     items, count, house, snapshot = {}, 0, nil, nil
-    versions, sales, history, historyDays = {}, {}, {}, {}
+    versions, sales, history, historyDays, tod = {}, {}, {}, {}, {}
     if type(appData) ~= "table" or type(appData.houses) ~= "table" then
         return false, "price file missing"
     end
@@ -101,6 +102,10 @@ function Data.Load(appData)
             local record = items[tonumber(id)]
             if record then record.going = tonumber(price) end
         end
+    end
+    -- Hours of the day an item tends to be cheapest and dearest.
+    if type(info.timeOfDay) == "string" then
+        for id, rest in info.timeOfDay:gmatch("(%d+),([^;]+)") do tod[tonumber(id)] = rest end
     end
     house, snapshot = chosen, tonumber(info.snapshot)
     if count == 0 then return false, "price file has no items" end
@@ -155,6 +160,100 @@ end
 
 function Data.Count()
     return count
+end
+
+-- Seconds the player's clock is ahead of UTC.
+local function utcOffset()
+    if not date then return 0 end
+    local ok, offset = pcall(function()
+        local now = time()
+        local here, utc = date("*t", now), date("!*t", now)
+        utc.isdst = here.isdst
+        return now - time(utc)
+    end)
+    return ok and offset or 0
+end
+
+-- When an item is usually cheapest and dearest, in the player's local
+-- hours: { cheap = 4, cheapPct = -12, dear = 20, dearPct = 9 }, or nil when
+-- the price file found no clear daily pattern for it.
+function Data.TimeOfDay(itemID)
+    local text = tod[itemID]
+    if not text then return nil end
+    local cheap, cheapPct, dear, dearPct = text:match("^(%d+),(%-?%d+),(%d+),(%-?%d+)$")
+    if not cheap then return nil end
+    local shift = math.floor(utcOffset() / 3600 + 0.5)
+    return {
+        cheap = (tonumber(cheap) + shift) % 24, cheapPct = tonumber(cheapPct),
+        dear = (tonumber(dear) + shift) % 24, dearPct = tonumber(dearPct),
+    }
+end
+
+-- Lowest prices seen by the player's own full scans, kept between sessions
+-- and characters in the saved variables. They are newer than the price
+-- file whenever a scan ran after its snapshot.
+local live -- { house, at, prices = { [itemID] = { min, quantity } } }
+
+local function liveStore()
+    if live then return live end
+    live = { prices = {} }
+    local saved = MagpieDB and MagpieDB.live
+    if type(saved) == "table" and type(saved.text) == "string" then
+        live.house, live.at = saved.house, saved.at
+        for id, min, quantity in saved.text:gmatch("(%d+),(%d+),(%d+)") do
+            live.prices[tonumber(id)] = { tonumber(min), tonumber(quantity) }
+        end
+    end
+    return live
+end
+
+-- From a finished scan's browse rows. Gear listed in several versions is
+-- left out, since one lowest price says little about one version.
+function Data.SetLive(results)
+    local found, keys = {}, {}
+    for _, row in ipairs(results or {}) do
+        local key = row.itemKey
+        if key and key.itemID and row.minPrice and row.minPrice > 0 then
+            local id = key.itemID
+            keys[id] = (keys[id] or 0) + 1
+            if not found[id] or row.minPrice < found[id][1] then
+                found[id] = { row.minPrice, row.totalQuantity or 0 }
+            end
+        end
+    end
+    local prices, parts = {}, {}
+    for id, entry in pairs(found) do
+        if keys[id] == 1 then
+            prices[id] = entry
+            parts[#parts + 1] = id .. "," .. entry[1] .. "," .. entry[2]
+        end
+    end
+    live = { house = house, at = time(), prices = prices }
+    MagpieDB = MagpieDB or {}
+    MagpieDB.live = { house = house, at = live.at, text = table.concat(parts, ";") }
+    return live.at
+end
+
+-- The newest lowest price for an item: from the player's last scan when
+-- that is newer than the price file and saw the item, else the price
+-- file's. Returns price, number listed, and "scan" or "file"; nil when
+-- neither knows a listing.
+function Data.Lowest(itemID)
+    local store = liveStore()
+    local entry = store.prices[itemID]
+    if entry and store.house == house and store.at and (not snapshot or store.at > snapshot) then
+        return entry[1], entry[2], "scan"
+    end
+    local record = items[itemID]
+    if record and record.min and record.min > 0 then return record.min, record.quantity, "file" end
+    return nil
+end
+
+-- Seconds since the last scan the lowest prices came from, or nil.
+function Data.LiveAge()
+    local store = liveStore()
+    if not store.at or store.house ~= house then return nil end
+    return time() - store.at
 end
 
 function Data.House()

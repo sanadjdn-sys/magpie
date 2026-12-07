@@ -46,7 +46,7 @@ TIMEOUT = 180
 
 LOW_QUANTILE = 0.15   # price below which the cheapest 15% of stock is listed
 MARKET_DAYS = 5       # market value is the median of this many daily values
-KEEP_DAYS = 30        # daily values older than this are dropped
+KEEP_DAYS = 14        # daily values older than this are dropped (Zach: 1-2 weeks at most)
 KEEP_HOUR_FILES = 2   # days of per-snapshot detail to keep
 SALES_DAYS = 7        # sell speed is measured over this many days
 SALES_MIN_HOURS = 12  # hours of comparisons needed before a sell speed is published
@@ -126,13 +126,16 @@ def version_key(item):
     return None
 
 
-CHEAPEST = 5  # listings the current price is averaged over
+CHEAPEST = 5  # listings the current price is taken from
 
 
-def cheapest_average(offers):
-    """The average unit price of the CHEAPEST cheapest listings in sorted offers."""
-    few = offers[:CHEAPEST]
-    return sum(price for price, _ in few) // len(few)
+def cheapest_median(offers):
+    """The middle unit price of the CHEAPEST cheapest listings in sorted offers.
+
+    A median, not an average: one silly listing among the few cheapest, far
+    under or far over the others, does not move it.
+    """
+    return median([price for price, _ in offers[:CHEAPEST]])
 
 
 def reduce_snapshot(rows):
@@ -166,8 +169,8 @@ def reduce_snapshot(rows):
             if running >= threshold:
                 break
         # Dear listings far above the cheapest must not lift the price, so
-        # it is never above the average of the few cheapest listings.
-        low = min(low, cheapest_average(offers))
+        # it is never above the middle of the few cheapest listings.
+        low = min(low, cheapest_median(offers))
         reduced[item_id] = [offers[0][0], low, total]
     return reduced
 
@@ -337,6 +340,80 @@ def market_values(daily):
         item_id: (median(values[-MARKET_DAYS:]), len(values), seen[item_id])
         for item_id, values in history.items()
     }
+
+
+# --------------------------------------------------------------------------
+# Time of day
+# --------------------------------------------------------------------------
+
+TOD_DECAY = 0.9        # each hour's figure is updated once a day; old days fade (~2 weeks)
+TOD_MIN_RATE = 1       # only items selling at least this many a day are followed
+TOD_MIN_WEIGHT = 4     # an hour needs about this many days behind it to count
+TOD_MIN_HOURS = 16     # and an item this many such hours
+TOD_MIN_SPREAD = 0.08  # cheapest and dearest hour at least 8% apart
+TOD_SIGNIFICANCE = 3   # and apart by this many standard errors
+TOD_CLIP = 0.5         # one hour's difference counts as at most 50%
+
+
+def record_tod(data_dir, house, stamp, reduced, recent, rates):
+    """Adds one snapshot to each followed item's hour-of-day figures.
+
+    Each hour of the day keeps a fading sum of how far the item's price sat
+    from its own middle price over the last 24 hours. Measuring each item
+    against itself means a whole market that is dearer in the evening does
+    not hide one item's own pattern, and a slow rise or fall over days
+    cancels out. Returns the figures: {item: [[weight, sum, squares] x 24]}.
+    """
+    path = os.path.join(data_dir, "tod", f"{house}.json.gz")
+    tod = read_gz(path, {})
+    hour = time.gmtime(stamp).tm_hour
+    for item_id, entry in reduced.items():
+        key = str(item_id)
+        if ":" in key or rates.get(key, rates.get(item_id, 0)) < TOD_MIN_RATE:
+            continue
+        reference = recent.get(key) or recent.get(item_id)
+        low = entry[1]
+        if not reference or reference <= 0 or low <= 0:
+            continue
+        ratio = max(-TOD_CLIP, min(TOD_CLIP, low / reference - 1))
+        buckets = tod.setdefault(key, [[0, 0, 0] for _ in range(24)])
+        weight, total, squares = buckets[hour]
+        buckets[hour] = [round(weight * TOD_DECAY + 1, 4), round(total * TOD_DECAY + ratio, 5),
+                         round(squares * TOD_DECAY + ratio * ratio, 6)]
+    write_gz(path, tod)
+    return tod
+
+
+def tod_patterns(tod):
+    """{item: (cheap hour, % off, dear hour, % over)} where the pattern is real.
+
+    Hours are UTC. Only items with enough hours measured, a big enough gap
+    between their cheapest and dearest hour, and a gap well outside the
+    day-to-day noise are kept.
+    """
+    patterns = {}
+    for item_id, buckets in tod.items():
+        hours = []
+        for hour, (weight, total, squares) in enumerate(buckets):
+            if weight >= TOD_MIN_WEIGHT:
+                mean = total / weight
+                spread = max(0.0, squares / weight - mean * mean)
+                hours.append((mean, hour, spread, weight))
+        if len(hours) < TOD_MIN_HOURS:
+            continue
+        cheap, dear = min(hours), max(hours)
+        gap = dear[0] - cheap[0]
+        error = (cheap[2] / cheap[3] + dear[2] / dear[3]) ** 0.5
+        if gap < TOD_MIN_SPREAD or gap < TOD_SIGNIFICANCE * error:
+            continue
+        patterns[item_id] = (cheap[1], int(round(cheap[0] * 100)), dear[1], int(round(dear[0] * 100)))
+    return patterns
+
+
+def encode_tod(patterns):
+    """"id,cheapHour,pct,dearHour,pct;" per item with a real pattern. Hours UTC."""
+    return ";".join(
+        "{},{},{},{},{}".format(item_id, *patterns[item_id]) for item_id in sorted(patterns, key=int))
 
 
 # --------------------------------------------------------------------------
@@ -549,6 +626,7 @@ def write_appdata(data_dir, houses):
         "-- versions: the same fields per gear version, keyed id:bonus. sales: id,units sold per day x10.",
         "-- history: id,daily low per day of historyDays (empty when not listed).",
         "-- going: id,price of the 3rd cheapest unit of the other listings (items with more than one listing).",
+        "-- timeOfDay: id,cheapest UTC hour,% from its own day's middle price,dearest UTC hour,% (real patterns only).",
         "MagpieAppData = {",
         f"  version = {APPDATA_VERSION},",
         f"  generated = {int(time.time())},",
@@ -568,6 +646,7 @@ def write_appdata(data_dir, houses):
             f'      going = "{info.get("going", "")}",',
             f'      historyDays = "{info.get("historyDays", "")}",',
             f'      history = "{info.get("history", "")}",',
+            f'      timeOfDay = "{info.get("timeOfDay", "")}",',
             "    },",
         ]
     lines += ["  },", "}", ""]
@@ -656,10 +735,15 @@ def collect(data_dir, dry_run):
             }
 
         sold = sold_values(sales)
-        market = apply_sold(market_values(daily), recent_values(data_dir, house, stamp))
+        recent = recent_values(data_dir, house, stamp)
+        market = apply_sold(market_values(daily), recent)
         market = apply_sold(market, sold)
         latest = {str(k): v for k, v in reduced.items()}
         rates = sales_rates(sales)
+        if previous == stamp:
+            tod = read_gz(os.path.join(data_dir, "tod", f"{house}.json.gz"), {})
+        else:
+            tod = record_tod(data_dir, house, stamp, reduced, recent, rates)
         plain = sum(1 for k in market if ":" not in k)
         appdata[house] = {
             "snapshot": stamp,
@@ -669,6 +753,7 @@ def collect(data_dir, dry_run):
             "versions": encode_versions(market, latest),
             "sales": encode_sales(rates),
             "going": encode_going(going_values(item_rows + commodity_rows)),
+            "timeOfDay": encode_tod(tod_patterns(tod)),
         }
         appdata[house]["historyDays"], appdata[house]["history"] = encode_history(daily, market)
         extras.append(f"House {house}: {len(market) - plain:,} gear versions priced, "
