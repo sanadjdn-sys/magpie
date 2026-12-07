@@ -429,7 +429,25 @@ def test_going(files):
     moved = ns.Scanner.Evaluate(lua.eval("""{ { itemKey = { itemID = 1, itemLevel = 1, itemSuffix = 0 },
         minPrice = 50000, totalQuantity = 40 } }"""))[0][1]
     assert moved.stale and ns.UI.Cells(moved).now == "|cff909090~11g 30s|r"
-    assert [d.itemID for d in ns.Deals.FromPriceFile().values()] == [3, 1, 4, 2], \
+    # A Now far over the 5-day average is not believed: Bloodpike at 1g with
+    # one listing at 200g and a 5-day of 99s is no quick flip.
+    assert dear.quick > 0 and dear.score == dear.hold
+    lua.execute("""MagpieAppData.houses[114].items = MagpieAppData.houses[114].items .. ";9,9900,14,10000,10000,5,300;10,100000,14,90000,90000,5,300"
+        MagpieAppData.houses[114].going = MagpieAppData.houses[114].going .. ";9,2000000;10,120000" """)
+    g.fire("ADDON_LOADED", "Magpie")
+    assert ns.Deals.Evaluate(9, 10000)[1] == "not cheap enough"
+    # Now believable (under 1.25x the average): a quick flip the average alone
+    # would not show.
+    quick = ns.Deals.Evaluate(10, 65000)
+    assert quick.quickOnly and quick.quick == int(120000 * 0.95) - 65000 and quick.hold >= 0
+    # Quick-only with a stale Now: left out of a scan.
+    rows = lua.eval("""{ { itemKey = { itemID = 10, itemLevel = 1, itemSuffix = 0 }, minPrice = 65000, totalQuantity = 5 },
+        { itemKey = { itemID = 10, itemLevel = 2, itemSuffix = 0 }, minPrice = 65000, totalQuantity = 9 } }""")
+    lua.execute("MagpieAppData.houses[114].items = MagpieAppData.houses[114].items:gsub(';10,100000,14,90000', ';10,100000,14,65000')")
+    g.fire("ADDON_LOADED", "Magpie")
+    found = [d.listed for d in ns.Scanner.Evaluate(rows)[0].values()]
+    assert found == [5], found
+    assert [d.itemID for d in ns.Deals.FromPriceFile().values()] == [1, 3, 4, 2, 10], \
         [d.itemID for d in ns.Deals.FromPriceFile().values()]
 
 
@@ -1045,11 +1063,20 @@ def test_polish(files):
     """)
     assert ns.Scanner.IsJunk(818) and ns.Scanner.IsJunk(6000) and not ns.Scanner.IsJunk(2589)
     assert not ns.Scanner.IsJunk(424242), "an item the game has not described yet is kept"
+    # Weapons and armour of unknown quality: the auction house's own item
+    # info decides, and without it they are left out.
+    lua.execute("""C_Item.GetItemInfoInstant = function(id)
+        local class = { [6000] = 2, [2589] = 7, [7777] = 4, [7778] = 2 }
+        return id, "", "", "", 1, class[id], 0 end
+        C_AuctionHouse.GetItemKeyInfo = function(key) if key.itemID == 7778 then return { quality = 2 } end end""")
+    assert ns.Scanner.IsJunk(7777, lua.eval("{ itemID = 7777 }"))
+    assert not ns.Scanner.IsJunk(7778, lua.eval("{ itemID = 7778 }"))
+    lua.execute("C_AuctionHouse.GetItemKeyInfo = nil")
     assert scan() == [2589]
     settings.skipJunk = False
     assert scan() == [818, 2589, 6000]
     settings.skipJunk = True
-    lua.execute("C_Item.GetItemQualityByID = function(id) if id == 2589 then return 2 end end")
+    lua.execute("C_Item.GetItemQualityByID = function(id) if id == 2589 then return 2 end end; C_Item.GetItemInfoInstant = nil")
 
     # The screen flash: two fading pulses, then it hides itself.
     flashing = lua.eval("""function()

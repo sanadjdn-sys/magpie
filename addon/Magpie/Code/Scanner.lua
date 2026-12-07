@@ -74,18 +74,26 @@ end
 
 -- Grey items, and white weapons and armour, are bought by almost nobody,
 -- so whatever they are listed at says little about what they sell for.
-function Scanner.IsJunk(itemID)
+function Scanner.IsJunk(itemID, itemKey)
     if not C_Item then return false end
     local quality
     if C_Item.GetItemQualityByID then
         local ok, found = pcall(C_Item.GetItemQualityByID, itemID)
         if ok then quality = found end
     end
-    if type(quality) ~= "number" then return false end -- not known yet: keep it
+    -- The auction house knows the quality of what it lists even when the
+    -- item itself has not loaded yet.
+    if type(quality) ~= "number" and itemKey and C_AuctionHouse and C_AuctionHouse.GetItemKeyInfo then
+        local ok, info = pcall(C_AuctionHouse.GetItemKeyInfo, itemKey)
+        if ok and type(info) == "table" then quality = info.quality end
+    end
     if quality == 0 then return true end
-    if quality > 1 or not C_Item.GetItemInfoInstant then return false end
+    if type(quality) == "number" and quality > 1 then return false end
+    if not C_Item.GetItemInfoInstant then return false end
+    -- White, or not known yet: weapons and armour are left out either way,
+    -- since a green one shows once the game has loaded it.
     local ok, _, _, _, _, _, classID = pcall(C_Item.GetItemInfoInstant, itemID)
-    return ok and (classID == 2 or classID == 4) -- weapon or armour
+    return ok and (classID == 2 or classID == 4)
 end
 
 -- Turns browse rows into ranked deals. Each row is one kind of item with its
@@ -108,7 +116,7 @@ function Scanner.Evaluate(results, settings)
             if not deal and reason == "sells too slowly" then slow = slow + 1 end
             -- Junk is only worth flagging when a vendor pays more for it.
             local settings = settings or ns.settings
-            if deal and deal.kind == "market" and settings.skipJunk and Scanner.IsJunk(key.itemID) then
+            if deal and deal.kind == "market" and settings.skipJunk and Scanner.IsJunk(key.itemID, key) then
                 deal = nil
             end
             -- Gear that comes in versions ("of the Monkey" and so on) is worth
@@ -128,6 +136,11 @@ function Scanner.Evaluate(results, settings)
                     or (row.totalQuantity and row.totalQuantity ~= record.quantity)) then
                     deal.stale = true
                 end
+            end
+            -- A deal only a quick flip pays for needs a Now that is up to
+            -- date; a stale one is left out until a check or a fresh file.
+            if deal and deal.quickOnly and deal.stale then deal = nil end
+            if deal then
                 -- Several versions of one item id share an average unless
                 -- the price file knew this exact version.
                 deal.variants = deal.exact and 1 or variants[key.itemID]

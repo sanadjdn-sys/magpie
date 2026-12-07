@@ -13,6 +13,9 @@ function Deals.NetSale(marketValue, settings)
     return math.floor(marketValue * (1 - settings.auctionCut)) - settings.depositPerUnit
 end
 
+-- How far over the 5-day average Now may be and still count for a quick flip.
+Deals.NOW_CAP = 1.25
+
 -- Judges one listing.
 --   itemID      item being sold
 --   unitPrice   buyout per unit, in copper
@@ -74,8 +77,12 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
     local now = not live and not record.exact and record.going and record.going > 0 and record.going or nil
     local hold = (Deals.NetSale(average, settings) - unitPrice) * quantity
     local quick = now and (Deals.NetSale(now, settings) - unitPrice) * quantity or nil
+    -- Now only counts for a quick flip when it is believable: not far over
+    -- the 5-day average (one dear listing is not a market), and with the
+    -- buy not a loss against that average either.
+    local trusted = now and now <= average * Deals.NOW_CAP and hold >= 0
     local cheapHold = unitPrice / average <= settings.maxPriceRatio
-    local cheapQuick = now and unitPrice / now <= settings.maxPriceRatio
+    local cheapQuick = trusted and unitPrice / now <= settings.maxPriceRatio
     if not cheapHold and not cheapQuick then return nil, "not cheap enough" end
     if not (cheapHold and hold >= settings.minProfit)
         and not (cheapQuick and quick >= settings.minProfit) then
@@ -86,7 +93,8 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
     local reference = now and now < average and now or average
     local ratio = unitPrice / reference
     local profit = (Deals.NetSale(reference, settings) - unitPrice) * quantity
-    local best = quick and math.max(quick, hold) or hold
+    local best = trusted and math.max(quick, hold) or hold
+    local quickOnly = not (cheapHold and hold >= settings.minProfit)
 
     -- Cheap, but hardly anyone buys it: left out, and counted by the scan.
     if sold and sold < settings.minSalesPerDay then return nil, "sells too slowly" end
@@ -99,7 +107,7 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
         cost = cost, reference = reference, average = average, now = now, profit = profit,
         quick = quick, hold = hold, offNow = now and 1 - unitPrice / now, offAvg = 1 - unitPrice / average,
         discount = math.max(0, 1 - ratio), days = record.days, hours = record.hours,
-        score = best * confidence, sold = sold, exact = record.exact,
+        score = best * confidence, sold = sold, exact = record.exact, quickOnly = quickOnly or nil,
     }
 end
 
