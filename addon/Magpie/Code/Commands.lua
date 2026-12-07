@@ -350,6 +350,7 @@ local function help()
     print("  /magpie house <id>   choose which auction house's prices to use")
     print("  /magpie sell         what in your bags could be posted, with prices")
     print("  /magpie post <n>     post item n from that list")
+    print("  /magpie postdebug    say in chat exactly what each post sends and the answer")
     print("  /magpie settings     open the settings menu")
     print("  /magpie watch <item> <gold>  flag an item at or under your own price")
     print("  /magpie craft        recipes worth crafting from auction house materials")
@@ -417,6 +418,10 @@ SlashCmdList["MAGPIE"] = function(input)
         ns.Settings.Toggle()
     elseif command == "sell" then
         showSell()
+    elseif command == "postdebug" then
+        ns.Sell.debug = not ns.Sell.debug
+        ns.Print(ns.Sell.debug and "post debug on: each post now says in chat what it sent and what the game answered. /magpie postdebug again turns it off."
+            or "post debug off.")
     elseif command == "post" then
         post(argument)
     elseif command == "log" then

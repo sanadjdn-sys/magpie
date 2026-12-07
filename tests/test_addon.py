@@ -1025,6 +1025,31 @@ def test_selling(files):
     g.output()
     lua.execute("timers[#timers]()")
     assert cloth.stage == "failed" and "did not answer" in g.output()
+    # Then the button hands the item to the game's own Sell page instead.
+    assert ns.Sell.ButtonLabel(cloth) == "Sell tab"
+    lua.execute("AuctionHouseFrame = AuctionHouseFrame or {}; postItems = {}; function AuctionHouseFrame:SetPostItem(location) postItems[#postItems + 1] = location end")
+    posts = count("PostItem")
+    assert ns.Sell.Post(cloth) is True and count("PostItem") == posts and g.postItems[1] == "bag0slot1"
+    assert "on the game's Sell page" in g.output()
+    cloth.fallback = None
+    # A busy auction house, an error line and a blocked call are each said plainly.
+    lua.execute("C_AuctionHouse.IsThrottledMessageSystemReady = function() return false end")
+    assert "busy" in ns.Sell.Post(cloth)[1]
+    lua.execute("C_AuctionHouse.IsThrottledMessageSystemReady = function() return true end")
+    g.slash("postdebug")
+    g.output()
+    assert ns.Sell.Post(cloth) is True
+    text = g.output()
+    assert "post debug: PostItem(location, 2, 5, nil, 100000) -> true, nil" in text, text
+    g.fire("UI_ERROR_MESSAGE", 51, "Item is locked")
+    assert cloth.stage == "failed" and "the game said: Item is locked" in cloth.note
+    assert "post debug: UI_ERROR_MESSAGE 51 Item is locked" in g.output()
+    g.slash("postdebug")
+    assert ns.Sell.Post(cloth) is True
+    g.fire("ADDON_ACTION_BLOCKED", "Magpie", "C_AuctionHouse.PostItem()")
+    assert cloth.stage == "failed" and "blocked Magpie" in cloth.note and ns.Sell.ButtonLabel(cloth) == "Sell tab"
+    cloth.fallback = None
+    lua.execute("C_AuctionHouse.IsThrottledMessageSystemReady = nil")
     # No event, but the stack left the bag: it went up.
     assert ns.Sell.Post(cloth) is True and cloth.stage == "sent"
     lua.execute("saved = bags[0][1]; bags[0][1] = nil; timers[#timers]()")

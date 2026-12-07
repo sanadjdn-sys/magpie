@@ -134,6 +134,7 @@ function Sell.RowText(entry)
 end
 
 function Sell.ButtonLabel(entry)
+    if entry.fallback and (entry.stage == "found" or entry.stage == "failed") then return "Sell tab" end
     if entry.stage == "found" or entry.stage == "failed" then
         return "Post " .. ns.FormatMoney(entry.total)
     elseif entry.stage == "confirm" then
@@ -157,6 +158,20 @@ end
 
 function Sell.SetAmount(entry, amount)
     return Sell.Adjust(entry, math.floor(amount) - entry.post)
+end
+
+-- /magpie postdebug: says in chat exactly what each post sends and every
+-- answer the game gives, so a failure can be reported as one chat line.
+Sell.debug = false
+local function debug(text, ...)
+    if Sell.debug then ns.Print("post debug: " .. text:format(...)) end
+end
+Sell.Debug = debug
+
+local function show(value)
+    if value == nil then return "nil" end
+    if type(value) == "table" then return "location" end
+    return tostring(value)
 end
 
 local function fail(entry, message)
@@ -199,7 +214,8 @@ local function awaitAnswer(entry)
         if left <= entry.quantity - entry.post then
             posted(entry)
         else
-            fail(entry, "the game did not answer. Try posting it from the auction house's own Sell tab")
+            entry.fallback = true
+            fail(entry, "the game did not answer. Press Sell tab to post it from the game's own Sell page")
         end
     end)
 end
@@ -221,6 +237,19 @@ function Sell.Post(entry, price)
         return true
     end
     if entry.stage ~= "found" and entry.stage ~= "failed" then return false, "already posted" end
+    -- After the game ignored a post, the button hands the item to the
+    -- game's own Sell page instead.
+    if entry.fallback then return Sell.OpenInGame(entry) end
+    -- The game drops a post sent while it is still answering another
+    -- request (a scan's pages, a search), so a busy moment is said plainly.
+    local okReady, ready = api("IsThrottledMessageSystemReady")
+    debug("auction house ready for a request: %s", okReady and show(ready) or "unknown")
+    if okReady and ready == false then
+        return fail(entry, "the auction house is busy answering another request; try again in a second")
+    end
+    if ns.Scanner.IsScanning() then
+        return fail(entry, "wait for the scan to finish, then post")
+    end
 
     -- The bags may have changed since the list was made.
     local _, itemInfo = bagApi()
@@ -243,13 +272,19 @@ function Sell.Post(entry, price)
     local kinds = Enum and Enum.ItemCommodityStatus
     local commodity = okKind and kind == (kinds and kinds.Commodity or 2)
     local args, sent, needsConfirm
+    debug("bag %d slot %d, item %d, commodity status %s", entry.bag, entry.slot, entry.itemID,
+        okKind and show(kind) or "unknown")
     if commodity then
         args = { location, duration, entry.post, entry.price }
         sent, needsConfirm = api("PostCommodity", unpack(args))
+        debug("PostCommodity(location, %d, %d, %d) -> %s, %s", duration, entry.post, entry.price,
+            show(sent), show(needsConfirm))
     else
         -- Item auctions are priced per auction; no starting bid, buyout only.
         args = { location, duration, entry.post, nil, entry.price }
         sent, needsConfirm = api("PostItem", unpack(args, 1, 5))
+        debug("PostItem(location, %d, %d, nil, %d) -> %s, %s", duration, entry.post, entry.price,
+            show(sent), show(needsConfirm))
     end
     if not sent then return fail(entry, "the game refused (" .. tostring(needsConfirm) .. ")") end
     pending = { entry = entry, commodity = commodity, args = args, count = commodity and 4 or 5 }
@@ -264,6 +299,23 @@ function Sell.Post(entry, price)
     end
     entry.note = nil
     refresh()
+    return true
+end
+
+-- The fallback: puts the item on the game's own Sell page, where its Post
+-- button is pressed by the player. Magpie steps aside while it is up.
+function Sell.OpenInGame(entry)
+    local frame = rawget(_G, "AuctionHouseFrame")
+    if not (frame and frame.SetPostItem and ItemLocation and ItemLocation.CreateFromBagAndSlot) then
+        return false, "open the auction house's own Sell tab and post it there"
+    end
+    local location = ItemLocation:CreateFromBagAndSlot(entry.bag, entry.slot)
+    if ns.UI and ns.UI.IsDocked and ns.UI.IsDocked() then ns.UI.Hide() end
+    local ok, err = pcall(frame.SetPostItem, frame, location)
+    debug("AuctionHouseFrame:SetPostItem(bag %d slot %d) -> %s %s", entry.bag, entry.slot, show(ok), show(err))
+    if not ok then return false, "the game's Sell page refused the item" end
+    ns.Print(("%s is on the game's Sell page. Magpie suggests %s each; set it and press Post there."):format(
+        ns.ItemLabel(entry.itemID), ns.FormatMoney(entry.price)))
     return true
 end
 
@@ -298,17 +350,42 @@ local frame = CreateFrame("Frame")
 for _, event in ipairs({
     "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_SHOW_ERROR", "AUCTION_HOUSE_CLOSED",
     "AUCTION_HOUSE_POST_WARNING", "AUCTION_HOUSE_POST_ERROR", "BAG_UPDATE_DELAYED",
+    "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED", "AUCTION_HOUSE_THROTTLED_MESSAGE_SENT",
+    "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED", "UI_ERROR_MESSAGE", "CHAT_MSG_SYSTEM",
+    "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN",
 }) do
     pcall(frame.RegisterEvent, frame, event)
 end
-frame:SetScript("OnEvent", function(_, event, code)
+frame:SetScript("OnEvent", function(_, event, code, detail)
+    local entry = sentEntry()
+    if entry and event ~= "BAG_UPDATE_DELAYED" then debug("%s %s %s", event, show(code), show(detail)) end
+    if event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
+        if entry and code == ns.name then
+            entry.fallback = true
+            fail(entry, "the game blocked Magpie from posting (" .. tostring(detail) .. "). Press Sell tab to post it from the game's own Sell page")
+        end
+        return
+    elseif event == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" then
+        if entry then fail(entry, "the game dropped the post because the auction house was busy; try again") end
+        return
+    elseif event == "UI_ERROR_MESSAGE" then
+        if entry and type(detail) == "string" then fail(entry, "the game said: " .. detail) end
+        return
+    elseif event == "CHAT_MSG_SYSTEM" then
+        -- The game's own "Auction created." line.
+        local created = rawget(_G, "ERR_AUCTION_STARTED")
+        if entry and created and code == created then posted(entry) end
+        return
+    elseif event == "AUCTION_HOUSE_THROTTLED_MESSAGE_SENT"
+        or event == "AUCTION_HOUSE_THROTTLED_MESSAGE_RESPONSE_RECEIVED" then
+        return
+    end
     if event == "AUCTION_HOUSE_CLOSED" then
         pending = nil
         return
     elseif event == "BAG_UPDATE_DELAYED" then
         return bagsChanged()
     end
-    local entry = sentEntry()
     if not entry then return end
     if event == "AUCTION_HOUSE_AUCTION_CREATED" then
         posted(entry, code)
