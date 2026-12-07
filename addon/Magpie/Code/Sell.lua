@@ -55,17 +55,34 @@ function Sell.Suggest(record)
     return math.max(unit, price)
 end
 
+-- The bag functions: the C_Container ones, or the older global ones, whose
+-- item info comes back as separate values instead of a table.
+local function bagApi()
+    local bags = C_Container
+    if bags and bags.GetContainerNumSlots and bags.GetContainerItemInfo then
+        return bags.GetContainerNumSlots, bags.GetContainerItemInfo
+    end
+    local numSlots, itemInfo = rawget(_G, "GetContainerNumSlots"), rawget(_G, "GetContainerItemInfo")
+    if not (numSlots and itemInfo) then return nil end
+    return numSlots, function(bag, slot)
+        local _, count, _, _, _, _, link, _, _, itemID, isBound = itemInfo(bag, slot)
+        if not itemID then return nil end
+        return { itemID = itemID, stackCount = count, hyperlink = link, isBound = isBound }
+    end
+end
+Sell.BagApi = bagApi
+
 -- Looks through the bags. Returns the list, or nil and a reason.
 function Sell.Refresh()
     list, pending = {}, nil
-    local bags = C_Container
-    if not (bags and bags.GetContainerNumSlots and bags.GetContainerItemInfo) then
+    local numSlots, itemInfo = bagApi()
+    if not numSlots then
         return nil, "this game version does not let Magpie read the bags"
     end
     for bag = 0, (NUM_BAG_SLOTS or 4) do
-        local okSlots, slots = pcall(bags.GetContainerNumSlots, bag)
+        local okSlots, slots = pcall(numSlots, bag)
         for slot = 1, (okSlots and slots or 0) do
-            local ok, info = pcall(bags.GetContainerItemInfo, bag, slot)
+            local ok, info = pcall(itemInfo, bag, slot)
             if ok and type(info) == "table" and info.itemID and not info.isBound then
                 local record = ns.Data.Get(info.itemID, Sell.VersionFromLink(info.hyperlink))
                 if record and record.marketValue > 0 then
@@ -141,8 +158,28 @@ end
 local function fail(entry, message)
     entry.stage, entry.note = "failed", message
     if pending and pending.entry == entry then pending = nil end
+    ns.Print(("could not post %s: %s."):format(ns.ItemLabel(entry.itemID), message))
     refresh()
     return false, message
+end
+
+-- Seconds to wait for the game to confirm a post before saying so.
+local ANSWER_SECONDS = 6
+Sell.ANSWER_SECONDS = ANSWER_SECONDS
+
+-- After a post is sent: if the game has said nothing by then, the player
+-- is told instead of the row waiting forever.
+local posts = 0
+local function awaitAnswer(entry)
+    posts = posts + 1
+    entry.post_id = posts
+    if not (C_Timer and C_Timer.After) then return end
+    local id = posts
+    C_Timer.After(ANSWER_SECONDS, function()
+        if entry.stage == "sent" and entry.post_id == id then
+            fail(entry, "the game did not answer. Try posting it from the auction house's own Sell tab")
+        end
+    end)
 end
 
 -- From a click or typed command: post this one bag slot. `price` overrides
@@ -155,13 +192,17 @@ function Sell.Post(entry, price)
         pending = nil
         if not ok then return fail(entry, "the game refused (" .. tostring(err) .. ")") end
         entry.stage = "sent"
+        awaitAnswer(entry)
+        ns.Print(("posting %s x%d at %s each ..."):format(
+            ns.ItemLabel(entry.itemID), entry.post, ns.FormatMoney(entry.price)))
         refresh()
         return true
     end
     if entry.stage ~= "found" and entry.stage ~= "failed" then return false, "already posted" end
 
     -- The bags may have changed since the list was made.
-    local ok, info = pcall(C_Container.GetContainerItemInfo, entry.bag, entry.slot)
+    local _, itemInfo = bagApi()
+    local ok, info = pcall(itemInfo, entry.bag, entry.slot)
     if not ok or type(info) ~= "table" or info.itemID ~= entry.itemID then
         return fail(entry, "no longer in that bag slot")
     end
@@ -189,39 +230,80 @@ function Sell.Post(entry, price)
         sent, needsConfirm = api("PostItem", unpack(args, 1, 5))
     end
     if not sent then return fail(entry, "the game refused (" .. tostring(needsConfirm) .. ")") end
+    pending = { entry = entry, commodity = commodity, args = args, count = commodity and 4 or 5 }
     if needsConfirm == true then
-        pending = { entry = entry, commodity = commodity, args = args, count = commodity and 4 or 5 }
         entry.stage = "confirm"
+        ns.Print("the game wants a confirmation for this post. Click Confirm post.")
     else
         entry.stage = "sent"
+        awaitAnswer(entry)
+        ns.Print(("posting %s x%d at %s each ..."):format(
+            ns.ItemLabel(entry.itemID), entry.post, ns.FormatMoney(entry.price)))
     end
     entry.note = nil
     refresh()
     return true
 end
 
+-- The game's error codes, in words, where its enum names them.
+local function errorText(code)
+    local names = Enum and Enum.AuctionHouseError
+    if type(names) == "table" then
+        for name, value in pairs(names) do
+            if value == code then return (name:gsub("(%l)(%u)", "%1 %2"):lower()) end
+        end
+    end
+    return code and ("error " .. tostring(code)) or "an error"
+end
+
+local function sentEntry()
+    for _, entry in ipairs(list) do
+        if entry.stage == "sent" then return entry end
+    end
+end
+
+-- Bags changed: list them again, unless a post is waiting on the game.
+local function bagsChanged()
+    if not (ns.UI and ns.UI.Mode and ns.UI.Mode() == "sell" and ns.UI.IsShown()) then return end
+    for _, entry in ipairs(list) do
+        if entry.stage == "sent" or entry.stage == "confirm" then return end
+    end
+    Sell.Refresh()
+    refresh()
+end
+
 local frame = CreateFrame("Frame")
 for _, event in ipairs({
     "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_SHOW_ERROR", "AUCTION_HOUSE_CLOSED",
+    "AUCTION_HOUSE_POST_WARNING", "AUCTION_HOUSE_POST_ERROR", "BAG_UPDATE_DELAYED",
 }) do
     pcall(frame.RegisterEvent, frame, event)
 end
-frame:SetScript("OnEvent", function(_, event)
+frame:SetScript("OnEvent", function(_, event, code)
     if event == "AUCTION_HOUSE_CLOSED" then
         pending = nil
         return
+    elseif event == "BAG_UPDATE_DELAYED" then
+        return bagsChanged()
     end
-    for _, entry in ipairs(list) do
-        if entry.stage == "sent" then
-            if event == "AUCTION_HOUSE_AUCTION_CREATED" then
-                entry.stage = "posted"
-                ns.Print(("posted %s x%d at %s each."):format(
-                    ns.ItemLabel(entry.itemID), entry.post, ns.FormatMoney(entry.price)))
-            else
-                entry.stage, entry.note = "failed", "the game reported an error"
-            end
+    local entry = sentEntry()
+    if not entry then return end
+    if event == "AUCTION_HOUSE_AUCTION_CREATED" then
+        entry.stage = "posted"
+        if pending and pending.entry == entry then pending = nil end
+        ns.Print(("posted %s x%d at %s each."):format(
+            ns.ItemLabel(entry.itemID), entry.post, ns.FormatMoney(entry.price)))
+        refresh()
+    elseif event == "AUCTION_HOUSE_POST_WARNING" then
+        -- The game wants the post confirmed, as its own Sell tab would ask.
+        if pending and pending.entry == entry then
+            entry.stage = "confirm"
+            ns.Print("the game wants a confirmation for this post. Click Confirm post.")
             refresh()
-            return
+        else
+            fail(entry, "the game asked for a confirmation Magpie cannot give")
         end
+    else
+        fail(entry, "the game said " .. errorText(code))
     end
 end)

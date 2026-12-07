@@ -213,6 +213,28 @@ def going_values(rows):
     return going
 
 
+HISTORY_DAYS = 14  # days of daily prices sent to the addon for its graph
+
+
+def encode_history(daily, items):
+    """The last HISTORY_DAYS days of each item's daily low, for the graph.
+
+    Returns (days, text): days as "MM-DD,..." and text as "id,v1,v2,...;"
+    with an empty field for a day the item was not listed. Only items in
+    `items` that were seen on at least two of those days are included.
+    """
+    days = sorted(daily)[-HISTORY_DAYS:]
+    parts = []
+    for item_id in sorted((k for k in items if ":" not in str(k)), key=int):
+        values = []
+        for day in days:
+            entry = daily[day].get(str(item_id))
+            values.append(str(entry[0]) if entry else "")
+        if sum(1 for v in values if v) >= 2:
+            parts.append(f"{item_id}," + ",".join(values).rstrip(","))
+    return ",".join(day[5:] for day in days), ";".join(parts)
+
+
 def encode_going(going):
     """"id,price;" per item that has more than one listing right now."""
     return ";".join(f"{item_id},{going[item_id]}" for item_id in sorted(going, key=int))
@@ -525,6 +547,7 @@ def write_appdata(data_dir, houses):
         "-- Price data comes from Blizzard's Game Data API. Magpie is not affiliated with or endorsed by Blizzard.",
         "-- Prices are in copper. Item fields: id,marketValue,days,min,low,quantity,hours",
         "-- versions: the same fields per gear version, keyed id:bonus. sales: id,units sold per day x10.",
+        "-- history: id,daily low per day of historyDays (empty when not listed).",
         "-- going: id,price of the 3rd cheapest unit of the other listings (items with more than one listing).",
         "MagpieAppData = {",
         f"  version = {APPDATA_VERSION},",
@@ -543,6 +566,8 @@ def write_appdata(data_dir, houses):
             f'      versions = "{info.get("versions", "")}",',
             f'      sales = "{info.get("sales", "")}",',
             f'      going = "{info.get("going", "")}",',
+            f'      historyDays = "{info.get("historyDays", "")}",',
+            f'      history = "{info.get("history", "")}",',
             "    },",
         ]
     lines += ["  },", "}", ""]
@@ -645,6 +670,7 @@ def collect(data_dir, dry_run):
             "sales": encode_sales(rates),
             "going": encode_going(going_values(item_rows + commodity_rows)),
         }
+        appdata[house]["historyDays"], appdata[house]["history"] = encode_history(daily, market)
         extras.append(f"House {house}: {len(market) - plain:,} gear versions priced, "
                       f"sell speed known for {len(rates):,} items, sold prices for {len(sold):,}.")
         when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(stamp))
