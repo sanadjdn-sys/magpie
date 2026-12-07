@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.14.3"
+ns.version = "0.15.0"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -27,6 +27,7 @@ ns.defaults = {
     dealSound = true,        -- play a sound when a scan finds deals
     autoScan = false,        -- keep scanning while the Deals tab is open
     tooltipGraph = true,     -- price history graph under item tooltips
+    undercutAlerts = true,   -- say in chat when any character's auctions are undercut
     dealFlash = true,        -- flash the screen edges when a scan finds deals
     tooltipPrices = true,    -- show Magpie's value on item tooltips
     showMinimap = true,      -- show the minimap button
@@ -88,6 +89,7 @@ ns.Toggles = {
     { key = "dealFlash", label = "Screen flash when a scan finds deals" },
     { key = "tooltipPrices", label = "Prices on item tooltips" },
     { key = "tooltipGraph", label = "Price history graph under item tooltips" },
+    { key = "undercutAlerts", label = "Undercut alerts for all your characters' auctions" },
     { key = "showMinimap", label = "Minimap button" },
 }
 

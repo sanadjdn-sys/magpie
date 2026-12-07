@@ -174,6 +174,7 @@ function UI.Cells(deal)
     elseif deal.variants and deal.variants > 1 then
         name = name .. " (check stats)"
     end
+    if deal.kind == "market" and ns.Risk then name = name .. ns.Risk.Tag(ns.Risk.Flags(deal.itemID, deal)) end
     if deal.stage == "failed" and deal.note then
         name = name .. " |cffff6060" .. deal.note .. "|r"
     end
@@ -277,8 +278,12 @@ UI.TabCells = {
                 or ("%d min left"):format(math.max(1, math.floor(entry.timeLeft / 60)))) or ""
             status = entry.undercut and ("|cffff6060Undercut|r " .. left) or ("Listed " .. left)
         end
+        local name = nameCell(entry.itemID, entry.quantity)
+        if entry.character then
+            name = name .. " |cff909090on " .. ns.Auctions.ShortName(entry.character) .. "|r"
+        end
         return {
-            name = nameCell(entry.itemID, entry.quantity), price = ns.ShortMoney(entry.unit),
+            name = name, price = ns.ShortMoney(entry.unit),
             lowest = priceOrDash(entry.lowest), average = priceOrDash(entry.usual), status = status,
         }
     end,
@@ -526,6 +531,17 @@ local function showTooltip(row)
         if mode == "deals" and row.deal.rivals then
             GameTooltip:AddLine(("Others are listed at %s. Quick assumes selling just under that; Hold waits for the 5-day average of %s."):format(
                 ns.FormatMoney(row.deal.rivals), ns.FormatMoney(row.deal.usual or row.deal.reference)), 1, 0.69, 0.25, true)
+        end
+        if mode == "deals" and row.deal.kind == "market" and ns.Risk then
+            for _, flag in ipairs(ns.Risk.Flags(row.deal.itemID, row.deal)) do
+                GameTooltip:AddLine(flag.text, 1, 0.63, 0.25, true)
+            end
+        end
+        if mode == "auctions" and row.deal.character then
+            GameTooltip:AddLine(("This auction is on %s. Log in there to cancel it."):format(
+                ns.Auctions.ShortName(row.deal.character)), 0.6, 0.6, 0.6, true)
+        elseif mode == "auctions" and row.deal.undercut then
+            GameTooltip:AddLine("To repost: Cancel sends it to your mailbox. Take it out and post it again from the Sell tab.", 1, 0.38, 0.38, true)
         end
         if mode == "deals" then
             GameTooltip:AddLine("Right-click to never see this item again.", 0.6, 0.6, 0.6)

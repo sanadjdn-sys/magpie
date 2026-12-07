@@ -163,8 +163,11 @@ local function fail(entry, message)
     return false, message
 end
 
-local function posted(entry)
+local function posted(entry, auctionID)
     entry.stage = "posted"
+    if ns.Auctions and ns.Auctions.Posted then
+        ns.Auctions.Posted(auctionID, entry.itemID, entry.post, entry.price, ns.settings.postDuration)
+    end
     if pending and pending.entry == entry then pending = nil end
     ns.Print(("posted %s x%d at %s each."):format(
         ns.ItemLabel(entry.itemID), entry.post, ns.FormatMoney(entry.price)))
@@ -304,7 +307,7 @@ frame:SetScript("OnEvent", function(_, event, code)
     local entry = sentEntry()
     if not entry then return end
     if event == "AUCTION_HOUSE_AUCTION_CREATED" then
-        posted(entry)
+        posted(entry, code)
     elseif event == "AUCTION_HOUSE_POST_WARNING" then
         -- The game wants the post confirmed, as its own Sell tab would ask.
         if pending and pending.entry == entry then
