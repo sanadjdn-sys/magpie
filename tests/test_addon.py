@@ -759,12 +759,11 @@ def test_selling(files):
 
     suggest = lambda value, low: ns.Sell.Suggest(lua.eval(f"{{ marketValue = {value}, min = {low} }}"))
     assert suggest(100000, 0) == 100000, "nothing listed: the usual price"
-    assert suggest(100000, 90000) == 89999, "just under a nearby lowest listing"
-    assert suggest(100000, 120000) == 119999, "and under a higher one"
+    assert suggest(100000, 90000) == 89900, "just under a nearby lowest listing, in whole silver"
+    assert suggest(100000, 120000) == 119900, "and under a higher one"
+    assert suggest(13, 32) == 100, "never below 1s: the game drops copper prices"
     assert suggest(100000, 40000) == 100000, "a dumped listing is not chased down"
-    g.copperOK = False
     assert suggest(100000, 90050) == 89900 and suggest(123456, 0) == 123400
-    g.copperOK = True
 
     lua.execute("""bags[0] = {
         { itemID = 2589, stackCount = 5, isBound = false },
@@ -833,6 +832,12 @@ def test_selling(files):
     g.output()
     lua.execute("timers[#timers]()")
     assert cloth.stage == "failed" and "did not answer" in g.output()
+    # No event, but the stack left the bag: it went up.
+    assert ns.Sell.Post(cloth) is True and cloth.stage == "sent"
+    lua.execute("saved = bags[0][1]; bags[0][1] = nil; timers[#timers]()")
+    assert cloth.stage == "posted" and "posted" in g.output()
+    lua.execute("bags[0][1] = saved")
+    cloth.stage = "failed"
     # A later answer to an earlier post does not touch a newer one.
     assert ns.Sell.Post(cloth) is True
     lua.execute("timers[1]()")
