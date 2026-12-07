@@ -119,7 +119,14 @@ hourly price file, grey with a ~ when the listings have changed since, and
 live after Check) and how far under it the price is; the **5-day** average
 and how far under that; **Quick**, the profit from relisting at Now, and
 **Hold**, the profit from waiting for the 5-day average; and how many sell a
-day. An item shows when either Quick or Hold clears your settings. Clicking a column heading
+day. An item shows when either Quick or Hold clears your settings.
+
+Every tab is a table with the same layout. Hovering a row, or any item
+tooltip, shows a graph of the item's lowest daily price over the last two
+weeks, with lines across for the row's price, Now and the 5-day average
+(turn it off in the settings). On the Sell tab every post says in chat what
+the game answered, and a post the game never answers is reported after a few
+seconds. Clicking a column heading
 sorts by it. Right-click a row to put that item on the skip list, which
 keeps it out of every later scan (`/magpie skip clear` undoes all skips).
 Away from the auction house the window floats and remembers where it was

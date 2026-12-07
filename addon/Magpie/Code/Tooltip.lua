@@ -35,11 +35,28 @@ function Tooltip.Lines(itemID)
 end
 
 local function onItem(tooltip, data)
-    if not (ns.settings and ns.settings.tooltipPrices) then return end
+    if not ns.settings then return end
     if type(data) ~= "table" or not tooltip or not tooltip.AddDoubleLine then return end
-    for _, line in ipairs(Tooltip.Lines(data.id)) do
-        tooltip:AddDoubleLine(line[1], line[2], 0.4, 0.8, 1, 1, 1, 1)
+    if ns.settings.tooltipPrices then
+        for _, line in ipairs(Tooltip.Lines(data.id)) do
+            tooltip:AddDoubleLine(line[1], line[2], 0.4, 0.8, 1, 1, 1, 1)
+        end
     end
+    -- The price graph under the game's own item tooltip.
+    if ns.Graph and tooltip == rawget(_G, "GameTooltip") then
+        local record = ns.settings.tooltipGraph and data.id and ns.Data.Get(data.id)
+        if record then
+            ns.Graph.Show(tooltip, data.id, { now = record.going, average = record.marketValue })
+        else
+            ns.Graph.Hide()
+        end
+    end
+end
+
+-- The graph goes when the tooltip does.
+local tip = rawget(_G, "GameTooltip")
+if tip and tip.HookScript then
+    pcall(tip.HookScript, tip, "OnHide", function() if ns.Graph then ns.Graph.Hide() end end)
 end
 
 -- The tooltip hook this client is built on. Older clients lack it, and

@@ -96,6 +96,7 @@ C_AuctionHouse.SupportsCopperValues = function() return copperOK end
 C_AuctionHouse.PostItem = function(...) note("PostItem", ...) end
 C_AuctionHouse.PostCommodity = function(...) note("PostCommodity", ...); return true end
 C_AuctionHouse.ConfirmPostCommodity = function(...) note("ConfirmPostCommodity", ...) end
+C_AuctionHouse.ConfirmPostItem = function(...) note("ConfirmPostItem", ...) end
 ah.owned = {}
 C_AuctionHouse.QueryOwnedAuctions = function(sorts) note("QueryOwnedAuctions", sorts) end
 C_AuctionHouse.GetNumOwnedAuctions = function() return #ah.owned end
@@ -794,22 +795,101 @@ def test_selling(files):
     assert "no longer in that bag slot" in g.output() and count("PostItem") == 1
     g.slash("post 9")
     assert "no item with that number" in g.output()
+
+    # The game's answers to a post, every one of them said in chat.
+    lua.execute("runTimers = false; timers = {}; C_Timer.After = function(s, fn) timers[#timers + 1] = fn end")
+    ns.Sell.Refresh()
+    cloth = [e for e in ns.Sell.List().values() if e.itemID == 2589][0]
+    result = ns.Sell.Post(cloth)
+    assert result is True and cloth.stage == "sent" and "posting" in g.output(), (result, cloth.stage, cloth.note)
+    assert ns.UI.TabCells.sell(cloth).name.startswith("Linen Cloth")
+    g.fire("AUCTION_HOUSE_POST_WARNING")
+    assert cloth.stage == "confirm" and "wants a confirmation" in g.output()
+    posted = count("PostItem")
+    assert ns.Sell.Post(cloth) is True and cloth.stage == "sent" and count("ConfirmPostItem") == 1
+    assert count("PostItem") == posted, "the confirmation posts nothing new"
+    g.fire("AUCTION_HOUSE_SHOW_ERROR", 7)
+    assert cloth.stage == "failed" and "could not post" in g.output() and "error 7" in cloth.note
+    # No answer at all: said after a few seconds instead of waiting forever.
+    assert ns.Sell.Post(cloth) is True and cloth.stage == "sent"
+    g.output()
+    lua.execute("timers[#timers]()")
+    assert cloth.stage == "failed" and "did not answer" in g.output()
+    # A later answer to an earlier post does not touch a newer one.
+    assert ns.Sell.Post(cloth) is True
+    lua.execute("timers[1]()")
+    assert cloth.stage == "sent"
+    g.fire("AUCTION_HOUSE_AUCTION_CREATED", 1000)
+    assert cloth.stage == "posted"
+    lua.execute("runTimers = false; C_Timer.After = function(_, fn) if runTimers then fn() end end")
+
+    # Bags changing while the Sell tab is up list them again.
+    assert ns.UI.Mode() == "sell" and ns.UI.IsShown()
+    before = len(list(ns.Sell.List().values()))
+    lua.execute("bags[0][1] = nil")
+    g.fire("BAG_UPDATE_DELAYED")
+    after = [e.itemID for e in ns.Sell.List().values()]
+    assert len(after) == before - 1 and 2589 not in after, (before, after)
     assert ns.UI.SetMode("deals") == "deals"
 
 
-def test_layout(files):
-    """The columns of the deals list end before the row's button starts."""
-    import re
-    source = (ADDON / "Code" / "UI.lua").read_text()
-    widths = [int(w) for w in re.findall(r'title = "[^"]+", width = (\d+)', source)]
-    width = int(re.search(r"local WIDTH = (\d+)", source).group(1))
-    button = int(re.search(r"local BUTTON_WIDTH = (\d+)", source).group(1))
-    scroll = int(re.search(r"local SCROLL_WIDTH = (\d+)", source).group(1))
-    row_height = int(re.search(r"local ROW_HEIGHT = (\d+)", source).group(1))
-    columns_end = 12 + row_height + 2 + sum(widths) + 6 * (len(widths) - 1)
-    button_start = 12 + (width - 24 - scroll - 6) - button
-    assert len(widths) == 9 and columns_end + 6 <= button_start, (columns_end, button_start)
+def test_graph(files):
+    """Daily prices from the price file, drawn as bars with lines across."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    g = lua.globals()
+    lua.execute(f"""MagpieAppData = {{ version = 2, generated = clock, region = "eu", houses = {{
+        [114] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}",
+            historyDays = "12-01,12-02,12-03,12-04",
+            history = "2589,100000,,90000,110000;818,5000;6000,1,2" }} }} }}""")
+    ns = load_addon(lua, files)
+    g.fire("ADDON_LOADED", "Magpie")
+    history = ns.Data.History(2589)
+    assert list(history.days.values()) == ["12-01", "12-02", "12-03", "12-04"]
+    assert list(history["values"].values()) == [100000, False, 90000, 110000]
+    assert ns.Data.History(818) is None, "one day is not a history"
+    assert ns.Data.History(424242) is None
+    assert list(ns.Data.History(6000)["values"].values()) == [1, 2, False, False]
 
+    layout = ns.Graph.Layout(2589, lua.eval("{ price = 40000, average = 100000 }"))
+    bars = list(layout.bars.values())
+    assert layout.count == 4 and bars[1] == 0 and bars[3] == max(bars), bars
+    assert layout.lines.price < layout.lines.average and layout.first == "12-01" and layout.last == "12-04"
+    assert ns.Graph.Layout(424242) is None
+    assert ns.Graph.Show(g.UIParent, 2589, lua.eval("{ now = 95000 }")) is True and ns.Graph.IsShown()
+    assert ns.Graph.Show(g.UIParent, 424242) is False and not ns.Graph.IsShown()
+
+    # Every tab's row cells come out for a typical row.
+    cells = ns.UI.TabCells
+    assert "Sold" in cells.auctions(lua.eval("{ itemID = 2589, quantity = 2, unit = 5000, lowest = 0, usual = 0, sold = true }")).status
+    undercut = cells.auctions(lua.eval("{ itemID = 2589, quantity = 1, unit = 5000, lowest = 4000, usual = 6000, undercut = true, timeLeft = 7200 }"))
+    assert "Undercut" in undercut.status and "2 h left" in undercut.status and undercut.lowest == "40s 00c"
+    craft = cells.craft(lua.eval("{ itemID = 2589, amount = 1, cost = 100, income = 300, profit = 200, extras = 1, profession = 'Tailoring' }"))
+    assert craft.profit == "|cff40e0402s 00c|r" and "+1 not on AH" in craft.name
+    sale = cells.profit(lua.eval("{ itemID = 2589, quantity = 1, net = 9000, t = clock - 7200 }"))
+    assert sale.profit == "-" and "not seen" in sale.cost and sale.when == "2 h ago"
+    shop = cells.shop(lua.eval("{ itemID = 2589, want = 3, quantity = 3, listed = 0, reference = 100000, stage = 'found' }"))
+    assert shop.want == "3" and shop.price == "-" and shop.average == "10g 00s"
+
+
+def test_layout(files):
+    """Every tab's columns end before the row's buttons start."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    lua.execute(f"""MagpieAppData = {{ version = 2, generated = clock, region = "eu", houses = {{
+        [114] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}" }} }} }}""")
+    ns = load_addon(lua, files)
+    geometry = ns.UI.Geometry
+    button_start = 12 + (geometry.width - 24 - geometry.scroll - 6) - geometry.button
+    for name, layout in ns.UI.Layouts.items():
+        widths = [column.width for column in layout.values()]
+        columns_end = 12 + geometry.rowHeight + 2 + sum(widths) + 6 * (len(widths) - 1)
+        # The Sell tab also has - and + buttons left of its button.
+        limit = button_start - (42 if name == "sell" else 0)
+        assert columns_end + 6 <= limit, (name, columns_end, limit)
+        assert list(layout.values())[0].key == "name", name
+    assert len(list(ns.UI.Layouts.deals.values())) == 9
+    assert sorted(ns.UI.Layouts.keys()) == ["auctions", "craft", "deals", "profit", "sell", "shop"]
 
 def test_polish(files):
     """Minimap button, settings menu, skip list, deal sound, tooltips,
@@ -1566,6 +1646,7 @@ def main():
 
     test_scan_and_buy(files)
     test_going(files)
+    test_graph(files)
     test_auto_scan(files)
     test_outside_purchases(files)
     test_item_names(files)

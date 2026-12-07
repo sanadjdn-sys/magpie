@@ -109,6 +109,15 @@ def main():
     assert going == {1: 113, 3: 700}, going
     assert collector.encode_going(going) == "1,113;3,700"
 
+    # Price history for the graph: the last days of daily lows, gaps left empty.
+    daily = {"2026-12-01": {"5": [100, 3, 1], "6": [7, 1, 1]},
+             "2026-12-02": {"5": [120, 3, 1]},
+             "2026-12-03": {"6": [9, 1, 1], "5": [110, 2, 1]}}
+    days, text = collector.encode_history(daily, {"5": (1,), "6": (1,), "7": (1,), "5:1": (1,)})
+    assert days == "12-01,12-02,12-03" and text == "5,100,120,110;6,7,,9", (days, text)
+    days, text = collector.encode_history({"2026-12-01": {"5": [1, 1, 1]}}, {"5": (1,)})
+    assert text == "", "one day is not a history"
+
     # Sell speed: what left the auction house between two snapshots.
     before = collector.index_rows([
         {"id": 1, "item": {"id": 50}, "quantity": 1, "time_left": "VERY_LONG"},   # bought
@@ -209,6 +218,7 @@ def main():
         lua.execute(open(os.path.join(data, "AppData.lua")).read())
         app = lua.globals().MagpieAppData
         assert app.version == 2 and app.region == "eu"
+        assert app.houses[113].history.startswith("774,100,") and ";2447," in app.houses[113].history and len(app.houses[113].historyDays.split(",")) == 14, (app.houses[113].history[:80], app.houses[113].historyDays)
         house = app.houses[113]
         items = dict(part.split(",", 1) for part in house["items"].split(";"))
         assert items["2589"] == "2000,30,2000,2000,2,30"

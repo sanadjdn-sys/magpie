@@ -11,6 +11,7 @@ ns.Data = Data
 local items = {}   -- [itemID] = { marketValue, days, min, low, quantity, hours }
 local versions = {} -- ["itemID:bonus"] = "marketValue,days,min,low,quantity,hours", parsed when asked for
 local sales = {}    -- [itemID] = units sold per day
+local history, historyDays = {}, {} -- [itemID] = "v1,v2,...", parsed when asked for; day labels
 local count = 0
 local house, snapshot
 
@@ -75,7 +76,7 @@ end
 function Data.Load(appData)
     appData = appData or MagpieAppData
     items, count, house, snapshot = {}, 0, nil, nil
-    versions, sales = {}, {}
+    versions, sales, history, historyDays = {}, {}, {}, {}
     if type(appData) ~= "table" or type(appData.houses) ~= "table" then
         return false, "price file missing"
     end
@@ -89,6 +90,11 @@ function Data.Load(appData)
     items, count = parse(info.items)
     if type(info.versions) == "string" then versions = parseVersions(info.versions) end
     if type(info.sales) == "string" then sales = parseSales(info.sales) end
+    -- Daily prices for the graph, kept as text until an item is looked up.
+    if type(info.history) == "string" and type(info.historyDays) == "string" then
+        for day in info.historyDays:gmatch("[^,]+") do historyDays[#historyDays + 1] = day end
+        for id, rest in info.history:gmatch("(%d+),([^;]*)") do history[tonumber(id)] = rest end
+    end
     -- What the other current listings sit at, for items with several.
     if type(info.going) == "string" then
         for id, price in info.going:gmatch("(%d+),(%d+)") do
@@ -120,6 +126,22 @@ function Data.Get(itemID, version)
         end
     end
     return items[itemID]
+end
+
+-- An item's daily prices: { days = { "12-01", ... }, values = { n or false, ... } },
+-- oldest first, or nil when the price file has no history for it.
+function Data.History(itemID)
+    local text = history[itemID]
+    if not text or #historyDays == 0 then return nil end
+    local values, index, known = {}, 0, 0
+    for field in (text .. ","):gmatch("([^,]*),") do
+        index = index + 1
+        values[index] = tonumber(field) or false
+        if values[index] then known = known + 1 end
+    end
+    for missing = index + 1, #historyDays do values[missing] = false end
+    if known < 2 then return nil end
+    return { days = historyDays, values = values }
 end
 
 -- Units sold per day, or nil while the collector has not measured it yet.

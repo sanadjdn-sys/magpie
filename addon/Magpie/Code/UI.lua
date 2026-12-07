@@ -28,6 +28,52 @@ local COLUMNS = {
 }
 UI.Columns = COLUMNS
 
+-- The other tabs' columns. Every tab is a table of the same kind, so each
+-- row reads the same way: the item first, numbers lined up on the right.
+local LAYOUTS = {
+    deals = COLUMNS,
+    sell = {
+        { key = "name", title = "Item", width = 200, align = "LEFT" },
+        { key = "price", title = "Post at", width = 64, align = "RIGHT" },
+        { key = "lowest", title = "Lowest", width = 64, align = "RIGHT" },
+        { key = "average", title = "5-day", width = 64, align = "RIGHT" },
+        { key = "total", title = "Total", width = 70, align = "RIGHT" },
+        { key = "sold", title = "Sells/day", width = 58, align = "RIGHT" },
+    },
+    craft = {
+        { key = "name", title = "Item", width = 200, align = "LEFT" },
+        { key = "cost", title = "Materials", width = 70, align = "RIGHT" },
+        { key = "income", title = "Sells for", width = 70, align = "RIGHT" },
+        { key = "profit", title = "Profit", width = 64, align = "RIGHT" },
+        { key = "sold", title = "Sells/day", width = 58, align = "RIGHT" },
+        { key = "profession", title = "Profession", width = 90, align = "LEFT" },
+    },
+    auctions = {
+        { key = "name", title = "Item", width = 200, align = "LEFT" },
+        { key = "price", title = "Your price", width = 70, align = "RIGHT" },
+        { key = "lowest", title = "Lowest", width = 64, align = "RIGHT" },
+        { key = "average", title = "5-day", width = 64, align = "RIGHT" },
+        { key = "status", title = "Status", width = 140, align = "LEFT" },
+    },
+    shop = {
+        { key = "name", title = "Item", width = 210, align = "LEFT" },
+        { key = "want", title = "Want", width = 40, align = "RIGHT" },
+        { key = "target", title = "Your max", width = 64, align = "RIGHT" },
+        { key = "price", title = "Lowest", width = 64, align = "RIGHT" },
+        { key = "average", title = "5-day", width = 64, align = "RIGHT" },
+        { key = "listed", title = "Listed", width = 50, align = "RIGHT" },
+    },
+    profit = {
+        { key = "name", title = "Item", width = 220, align = "LEFT" },
+        { key = "cost", title = "Bought", width = 70, align = "RIGHT" },
+        { key = "net", title = "Sold for", width = 70, align = "RIGHT" },
+        { key = "profit", title = "Profit", width = 70, align = "RIGHT" },
+        { key = "when", title = "When", width = 100, align = "LEFT" },
+    },
+}
+UI.Layouts = LAYOUTS
+UI.Geometry = { width = WIDTH, button = BUTTON_WIDTH, scroll = SCROLL_WIDTH, rowHeight = ROW_HEIGHT }
+
 -- Item quality colours, as the game uses them.
 local QUALITY = {
     [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd", [4] = "a335ee", [5] = "ff8000",
@@ -162,6 +208,114 @@ function UI.Cells(deal)
         discount = ("%d%%"):format(percent(deal.discount)),
         profit = money(deal.profit),
     }
+end
+
+-- The name cell: quality colour, how many, and a note in red when the last
+-- step failed.
+local function nameCell(itemID, quantity, note)
+    local name = itemName(itemID)
+    local quality
+    if C_Item and C_Item.GetItemQualityByID then
+        local ok, found = pcall(C_Item.GetItemQualityByID, itemID)
+        if ok then quality = found end
+    end
+    if QUALITY[quality] then name = ("|cff%s%s|r"):format(QUALITY[quality], name) end
+    if quantity and quantity > 1 then name = name .. (" x%d"):format(quantity) end
+    if note then name = name .. " |cffff6060" .. note .. "|r" end
+    return name
+end
+
+local function priceOrDash(copper)
+    if not copper or copper <= 0 then return "-" end
+    return ns.ShortMoney(copper)
+end
+
+local function usual(itemID)
+    local record = ns.Data.Get(itemID)
+    return record and record.marketValue or nil
+end
+
+local function whenText(stamp)
+    local ago = math.max(0, time() - (stamp or 0))
+    if ago < 3600 then return ("%d min ago"):format(math.max(1, math.floor(ago / 60))) end
+    if ago < 86400 then return ("%d h ago"):format(math.floor(ago / 3600)) end
+    return ("%d days ago"):format(math.floor(ago / 86400))
+end
+
+-- The cells of one row on the tabs other than Deals, keyed like LAYOUTS.
+UI.TabCells = {
+    sell = function(entry)
+        local amount = entry.post < entry.quantity and ("%d of %d"):format(entry.post, entry.quantity) or nil
+        local name = nameCell(entry.itemID, amount and 1 or entry.quantity,
+            entry.stage == "failed" and entry.note or nil)
+        if amount then name = name .. " " .. amount end
+        return {
+            name = name, price = ns.ShortMoney(entry.price), lowest = priceOrDash(entry.lowest),
+            average = priceOrDash(entry.value), total = ns.ShortMoney(entry.total),
+            sold = soldText(entry.sold),
+        }
+    end,
+    craft = function(craft)
+        local name = nameCell(craft.itemID, craft.amount ~= 1 and craft.amount or nil)
+        if craft.extras > 0 then name = name .. (" |cff909090+%d not on AH|r"):format(craft.extras) end
+        return {
+            name = name, cost = ns.ShortMoney(craft.cost), income = ns.ShortMoney(craft.income),
+            profit = money(craft.profit), sold = soldText(craft.sold), profession = craft.profession,
+        }
+    end,
+    auctions = function(entry)
+        local status
+        if entry.sold then
+            status = "|cff40e040Sold|r, gold in the mail"
+        elseif entry.stage == "cancelling" then
+            status = "cancelling ..."
+        elseif entry.stage == "failed" and entry.note then
+            status = "|cffff6060" .. entry.note .. "|r"
+        else
+            local left = entry.timeLeft and (entry.timeLeft >= 3600
+                and ("%d h left"):format(math.floor(entry.timeLeft / 3600))
+                or ("%d min left"):format(math.max(1, math.floor(entry.timeLeft / 60)))) or ""
+            status = entry.undercut and ("|cffff6060Undercut|r " .. left) or ("Listed " .. left)
+        end
+        return {
+            name = nameCell(entry.itemID, entry.quantity), price = ns.ShortMoney(entry.unit),
+            lowest = priceOrDash(entry.lowest), average = priceOrDash(entry.usual), status = status,
+        }
+    end,
+    shop = function(row)
+        local live = row.stage == "ready" or row.stage == "confirm" or row.stage == "quoting" or row.stage == "sent"
+        local note = row.stage == "failed" and row.note or nil
+        if live and row.commodity and row.quantity < row.want then
+            note = ("only %d of %d at your price"):format(row.quantity, row.want)
+        end
+        return {
+            name = nameCell(row.itemID, nil, note),
+            want = live and tostring(row.quantity) or tostring(row.want or 1),
+            target = priceOrDash(row.target),
+            price = priceOrDash(live and row.unitPrice or row.listed),
+            average = priceOrDash(row.reference),
+            listed = row.available and tostring(row.available) or "",
+        }
+    end,
+    profit = function(sale)
+        return {
+            name = nameCell(sale.itemID, sale.quantity),
+            cost = sale.cost and ns.ShortMoney(sale.cost) or "|cff909090not seen|r",
+            net = ns.ShortMoney(sale.net),
+            profit = sale.cost and money(sale.net - sale.cost) or "-",
+            when = whenText(sale.t),
+        }
+    end,
+}
+
+-- What a row shows in place of its button on the other tabs.
+local function tabStage(entry)
+    if mode == "shop" then return UI.StageText(entry) end
+    if mode == "sell" then
+        if entry.stage == "sent" then return "posting ..." end
+        if entry.stage == "posted" then return "|cff40e040posted|r" end
+    end
+    return ""
 end
 
 -- Starts a scan for the auto-scan setting when one is due. Never while a
@@ -384,7 +538,24 @@ local function showTooltip(row)
             GameTooltip:AddLine("Materials: " .. ns.Crafting.MaterialsText(row.deal), 1, 1, 1, true)
         end
         GameTooltip:Show()
+        if ns.Graph then ns.Graph.Show(GameTooltip, row.deal.itemID, UI.GraphMarks(row.deal)) end
     end)
+end
+
+-- The prices a row's graph draws across, for the tab it is on.
+function UI.GraphMarks(entry)
+    if mode == "deals" then
+        return { price = entry.unitPrice, now = entry.now,
+            average = entry.average or entry.usual or entry.reference }
+    elseif mode == "sell" then
+        return { price = entry.price, average = entry.value }
+    elseif mode == "auctions" then
+        return { price = entry.unit, average = entry.usual }
+    elseif mode == "shop" then
+        return { price = entry.unitPrice and entry.unitPrice > 0 and entry.unitPrice or nil,
+            average = entry.reference }
+    end
+    return { average = usual(entry.itemID) }
 end
 
 local function build()
@@ -474,19 +645,26 @@ local function build()
     end)
     shopBar = { box = box, find = find, list = listButton }
 
-    -- Column headings. Clicking one sorts the deals by it.
-    local x = 12 + ROW_HEIGHT + 2
-    for _, column in ipairs(COLUMNS) do
-        local header = CreateFrame("Button", nil, window)
-        header:SetSize(column.width, ROW_HEIGHT - 4)
-        header:SetPoint("TOPLEFT", window, "TOPLEFT", x, -54)
-        header.label = Skin.Text(header, 11, "muted")
-        header.label:SetAllPoints()
-        header.label:SetJustifyH(column.align)
-        header:SetScript("OnClick", function() UI.SortBy(column.key) end)
-        headers[column.key] = header
-        column.x = x
-        x = x + column.width + 6
+    -- Column headings, one set per tab. Clicking a Deals heading sorts by it.
+    for name, layout in pairs(LAYOUTS) do
+        headers[name] = {}
+        local x = 12 + ROW_HEIGHT + 2
+        for _, column in ipairs(layout) do
+            local header = CreateFrame("Button", nil, window)
+            header:SetSize(column.width, ROW_HEIGHT - 4)
+            header:SetPoint("TOPLEFT", window, "TOPLEFT", x, -54)
+            header.label = Skin.Text(header, 11, "muted")
+            header.label:SetAllPoints()
+            header.label:SetJustifyH(column.align)
+            header.label:SetText(column.title)
+            if name == "deals" then
+                header:SetScript("OnClick", function() UI.SortBy(column.key) end)
+            end
+            header:Hide()
+            headers[name][column.key] = header
+            column.x = x
+            x = x + column.width + 6
+        end
     end
 
     -- The scroll bar beside the rows. Dragging it or turning the mouse
@@ -542,21 +720,20 @@ local function build()
         row.less:SetScript("OnClick", function() amount(-1) end)
         row.state = Skin.Text(row, 11, "muted")
         row.state:SetPoint("RIGHT", row, "RIGHT", -4, 0)
-        row.cells = {}
-        for _, column in ipairs(COLUMNS) do
-            local cell = Skin.Text(row, 12)
-            cell:SetPoint("LEFT", row, "LEFT", column.x - 12, 0)
-            cell:SetWidth(column.width)
-            cell:SetJustifyH(column.align)
-            if cell.SetWordWrap then cell:SetWordWrap(false) end
-            row.cells[column.key] = cell
+        -- One set of cells per tab; only the current tab's are filled in.
+        row.tabCells = {}
+        for name, layout in pairs(LAYOUTS) do
+            row.tabCells[name] = {}
+            for _, column in ipairs(layout) do
+                local cell = Skin.Text(row, 12)
+                cell:SetPoint("LEFT", row, "LEFT", column.x - 12, 0)
+                cell:SetWidth(column.width)
+                cell:SetJustifyH(column.align)
+                if cell.SetWordWrap then cell:SetWordWrap(false) end
+                row.tabCells[name][column.key] = cell
+            end
         end
-        -- The bags and the crafting list use one line of text instead.
-        row.text = Skin.Text(row, 12)
-        row.text:SetPoint("LEFT", row.icon, "RIGHT", 4, 0)
-        row.text:SetPoint("RIGHT", row.less, "LEFT", -6, 0)
-        row.text:SetJustifyH("LEFT")
-        if row.text.SetWordWrap then row.text:SetWordWrap(false) end
+        row.cells = row.tabCells.deals
         row.button:SetScript("OnClick", function()
             if row.deal then
                 local _, _, _, click = current()
@@ -582,22 +759,25 @@ local function build()
         row:SetScript("OnEnter", function() showTooltip(row) end)
         row:SetScript("OnLeave", function()
             if GameTooltip then GameTooltip:Hide() end
+            if ns.Graph then ns.Graph.Hide() end
         end)
         rows[index] = row
     end
 end
 
 local function drawHeaders()
-    for _, column in ipairs(COLUMNS) do
-        local header = headers[column.key]
-        if header then
-            if mode == "deals" then
-                local mark = ""
-                if sortKey == column.key then mark = sortDown and " v" or " ^" end
-                header.label:SetText(column.title .. mark)
-                header:Show()
-            else
-                header:Hide()
+    for name, layout in pairs(LAYOUTS) do
+        for _, column in ipairs(layout) do
+            local header = headers[name] and headers[name][column.key]
+            if header then
+                if name == mode then
+                    local mark = ""
+                    if name == "deals" and sortKey == column.key then mark = sortDown and " v" or " ^" end
+                    header.label:SetText(column.title .. mark)
+                    header:Show()
+                else
+                    header:Hide()
+                end
             end
         end
     end
@@ -654,16 +834,11 @@ function UI.Refresh()
                 if ok then icon = found end
             end
             row.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
-            if mode == "deals" then
-                local cells = UI.Cells(entry)
-                for key, cell in pairs(row.cells) do cell:SetText(cells[key]) end
-                row.text:SetText("")
-                row.state:SetText(UI.StageText(entry))
-            else
-                for _, cell in pairs(row.cells) do cell:SetText("") end
-                row.text:SetText(rowText(entry))
-                row.state:SetText("")
+            local cells = mode == "deals" and UI.Cells(entry) or UI.TabCells[mode](entry)
+            for name, set in pairs(row.tabCells) do
+                for key, cell in pairs(set) do cell:SetText(name == mode and (cells[key] or "") or "") end
             end
+            row.state:SetText(mode == "deals" and UI.StageText(entry) or tabStage(entry))
             local stack = mode == "sell" and entry.quantity > 1
                 and (entry.stage == "found" or entry.stage == "failed")
             if stack then

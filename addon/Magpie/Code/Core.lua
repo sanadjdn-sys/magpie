@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.13.0"
+ns.version = "0.14.0"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -26,6 +26,7 @@ ns.defaults = {
     skipRandomStats = true,  -- leave out gear whose stats differ from one listing to the next
     dealSound = true,        -- play a sound when a scan finds deals
     autoScan = false,        -- keep scanning while the Deals tab is open
+    tooltipGraph = true,     -- price history graph under item tooltips
     dealFlash = true,        -- flash the screen edges when a scan finds deals
     tooltipPrices = true,    -- show Magpie's value on item tooltips
     showMinimap = true,      -- show the minimap button
@@ -86,6 +87,7 @@ ns.Toggles = {
     { key = "dealSound", label = "Sound when a scan finds deals" },
     { key = "dealFlash", label = "Screen flash when a scan finds deals" },
     { key = "tooltipPrices", label = "Prices on item tooltips" },
+    { key = "tooltipGraph", label = "Price history graph under item tooltips" },
     { key = "showMinimap", label = "Minimap button" },
 }
 
