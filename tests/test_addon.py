@@ -1353,7 +1353,13 @@ def test_polish(files):
     assert order() == [2589, 6000, 818]
     ns.UI.SortBy("name")
     assert order() == [6000, 818, 2589], "A to Z: item 6000, item 818, Linen Cloth"
-    assert scan() == [818, 2589, 6000] and ns.UI.Sorted()[0] is None, "a new scan goes back to best first"
+    assert scan() == [6000, 818, 2589] and ns.UI.Sorted()[0] == "name", "the sort stays on for a new scan"
+    assert g.MagpieDB.dealSort.key == "name", "and is kept between sessions"
+    assert "UI-SortArrow" in ns.UI.SortMark("name") and ":46:184:204|t" in ns.UI.SortMark("name")
+    assert ":110:110:110|t" in ns.UI.SortMark("price"), "every other heading shows a dim arrow"
+    ns.UI.SortBy("name")
+    assert tuple(ns.UI.SortBy("name")) == (None, None) and order() == [818, 2589, 6000], "third click: best first"
+    assert g.MagpieDB.dealSort is None and scan() == [818, 2589, 6000]
 
     # Scrolling: the wheel and the scroll bar both move the list, within its ends.
     assert ns.UI.ScrollTo(5) == 0, "three deals fit, so there is nothing to scroll"
