@@ -1240,7 +1240,7 @@ def test_layout(files):
         limit = button_start - (42 if name == "sell" else 0)
         assert columns_end + 6 <= limit, (name, columns_end, limit)
         assert list(layout.values())[0].key == "name", name
-    assert len(list(ns.UI.Layouts.deals.values())) == 9
+    assert len(list(ns.UI.Layouts.deals.values())) == 8, "one Off column"
     assert sorted(ns.UI.Layouts.keys()) == ["auctions", "craft", "deals", "profit", "sell", "shop"]
 
 def test_polish(files):
@@ -1917,6 +1917,109 @@ def test_shop_and_auctions(files):
     g.fire("AUCTION_HOUSE_CLOSED")
 
 
+def test_redesign(files):
+    """The new look: one Off column, counts on the tabs, a colour per button
+    step, coloured coin letters, and a settings menu in pages."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    # Text that can be measured, as in the game, so tabs size themselves.
+    lua.execute("""
+        local make = CreateFrame
+        function CreateFrame(...)
+            local f = make(...)
+            function f:GetStringWidth() return 40 end
+            function f:SetWidth(width) self.width = width end
+            return f
+        end
+    """)
+    lua.execute(f"""MagpieAppData = {{ version = 2, generated = clock, region = "eu", houses = {{
+        [114] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}" }} }} }}""")
+    ns = load_addon(lua, files)
+    g = lua.globals()
+    g.fire("ADDON_LOADED", "Magpie")
+    g.output()
+    settings, skin, ui = ns.settings, ns.Skin, ns.UI
+
+    # Coin letters are coloured in plain money text only.
+    assert skin.Coins("12g 34s") == "12|cfff2c14eg|r 34|cffc5ccd6s|r"
+    assert skin.Coins("2s 50c").endswith("50|cffcf8f5fc|r")
+    assert skin.Coins("|cff40e0402s 00c|r") == "|cff40e0402s 00c|r" and skin.Coins("-") == "-"
+
+    # One Off column: against the listings for Quick, the average for Hold,
+    # the smaller of the two for Both.
+    deal = lua.eval("{ kind = 'market', itemID = 2589, unitPrice = 100, offNow = 0.5, offAvg = 0.3, discount = 0.3, profit = 5 }")
+    settings.sellMode = "both"
+    assert ui.OffShare(deal) == 0.3 and ui.Cells(deal).off == "30%"
+    settings.sellMode = "quick"
+    assert ui.OffShare(deal) == 0.5 and ui.Cells(deal).off == "50%"
+    settings.sellMode = "hold"
+    assert ui.OffShare(deal) == 0.3
+    settings.sellMode = "both"
+    assert ui.OffShare(lua.eval("{ kind = 'vendor', discount = 0.6, offNow = 0.1 }")) == 0.6
+    assert ui.OffShare(lua.eval("{ kind = 'market', discount = 0.45 }")) == 0.45
+
+    # The row button's colour says which step it is.
+    assert ui.ButtonStyle(lua.eval("{ stage = 'found' }"), "deals") == "normal"
+    assert ui.ButtonStyle(lua.eval("{ stage = 'ready' }"), "deals") == "primary"
+    assert ui.ButtonStyle(lua.eval("{ stage = 'confirm' }"), "shop") == "gold"
+    assert ui.ButtonStyle(lua.eval("{ stage = 'listed', undercut = true }"), "auctions") == "danger"
+    assert ui.ButtonStyle(lua.eval("{ stage = 'listed' }"), "auctions") == "normal"
+    assert ui.ButtonStyle(lua.eval("{ stage = 'ready' }"), "craft") == "normal"
+    button = skin.Button(g.UIParent, 50)
+    button.SetStyle(button, "gold")
+    assert button.Style() == "gold" and button.IsPrimary() is False
+    button.SetStyle(button, "sparkly")
+    assert button.Style() == "normal"
+
+    # The speed bar beside Sells/day.
+    assert ui.SpeedShare(0) == 0 and ui.SpeedShare(None) == 0 and ui.SpeedShare(5000) == 1
+    assert 0 < ui.SpeedShare(1) < ui.SpeedShare(10) < ui.SpeedShare(100) < 1
+
+    # A tab is as wide as its words and its count.
+    tab = skin.Tab(g.UIParent, "Deals", 70)
+    assert tab.width == 24 + 40 and tab.Count()[0] is None
+    tab.SetCount(tab, 3)
+    assert tab.width == 24 + 40 + 20 + 40 and tab.Count()[0] == "3"
+    tab.SetCount(tab, "1 undercut", "bad")
+    assert tuple(tab.Count()) == ("1 undercut", "bad")
+    switch = skin.Switch(g.UIParent)
+    switch.SetOn(switch, True)
+    assert switch.IsOn() is True
+
+    # Inside the auction house the title strip stops short of the top left
+    # corner, where the game's portrait hangs; on its own it is whole again.
+    panel = skin.Window(400, 300, "Test")
+    assert panel.Notch() == 0 and panel.SetNotch(panel, 70) == 70 and panel.SetNotch(panel, 0) == 0
+
+    # The window builds, and nothing is counted on the tabs before a scan.
+    assert ui.Show() is True and ui.IsShown()
+    assert list(ui.TabCounts().keys()) == [] and ui.StatusTone() == "good"
+    for name in ("sell", "craft", "auctions", "profit", "shop", "deals"):
+        assert ui.SetMode(name) == name
+
+    # The settings menu: five pages, one for a setting nobody placed, and
+    # one for the crafting professions.
+    lua.execute("ns.Toggles[#ns.Toggles + 1] = { key = 'futureThing', label = 'Something new' }")
+    menu = ns.Settings
+    assert menu.Show() is True and menu.PageCount() == 7
+    titles = [menu.PageTitle(n) for n in range(1, 8)]
+    assert titles == ["Finding deals", "Selling", "Scanning & alerts", "Window", "Tooltips", "More", "Crafting"]
+    assert menu.Page() == 1 and menu.ShowPage(3) == 3 and menu.ShowPage(99) == 1
+    auto = menu.switches.autoScan
+    before = settings.autoScan
+    auto.scripts.OnClick(auto)
+    assert settings.autoScan is (not before) and auto.IsOn() is settings.autoScan
+    auto.scripts.OnClick(auto)
+    long = menu.lengthButtons[3]
+    long.scripts.OnClick(long)
+    assert settings.postDuration == 3 and long.IsActive() and not menu.lengthButtons[1].IsActive()
+    quick = menu.sellButtons[1]
+    quick.scripts.OnClick(quick)
+    assert settings.sellMode == "quick" and quick.IsActive()
+    assert ui.SellModeBoxes().quick.checked, "the Deals tab's tick boxes follow"
+    print("redesign: ok")
+
+
 def main():
     files = toc_files()
     assert files[0] == "Data/AppData.lua" and all((ADDON / f).exists() for f in files)
@@ -2081,6 +2184,7 @@ def main():
     test_selling(files)
     test_polish(files)
     test_layout(files)
+    test_redesign(files)
     test_shop_and_auctions(files)
     test_defaults(files)
     print("magpie addon: all checks passed")
