@@ -144,7 +144,11 @@ function Scanner.Evaluate(results, settings)
             end
             -- A deal only a quick flip pays for needs a Now that is up to
             -- date; a stale one is left out until a check or a fresh file.
-            if deal and deal.quickOnly and deal.stale then deal = nil end
+            -- With Quick ticked the player asked for exactly these, so they
+            -- stay, with Now marked as possibly out of date until a Check.
+            if deal and deal.quickOnly and deal.stale and (settings or ns.settings).sellMode ~= "quick" then
+                deal = nil
+            end
             if deal then
                 -- Several versions of one item id share an average unless
                 -- the price file knew this exact version.

@@ -504,6 +504,11 @@ def test_going(files):
     g.fire("ADDON_LOADED", "Magpie")
     found = [d.listed for d in ns.Scanner.Evaluate(rows)[0].values()]
     assert found == [5], found
+    # With Quick ticked those are what the player asked for: kept, Now marked.
+    ns.settings.sellMode = "quick"
+    quickRows = [(d.listed, bool(d.stale)) for d in ns.Scanner.Evaluate(rows)[0].values()]
+    assert sorted(quickRows) == [(5, False), (9, True)], quickRows
+    ns.settings.sellMode = "both"
     assert [d.itemID for d in ns.Deals.FromPriceFile().values()] == [1, 3, 4, 2, 10], \
         [d.itemID for d in ns.Deals.FromPriceFile().values()]
 
