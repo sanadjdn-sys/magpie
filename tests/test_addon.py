@@ -568,11 +568,22 @@ def test_auto_scan(files):
     assert ns.UI.AutoScan() is False
     g.fire("ITEM_SEARCH_RESULTS_UPDATED", deal.itemKey)
     assert deal.stage == "ready" and ns.UI.AutoScan() is False
-    # A checked deal left unbought holds the auto-scan only for a short while.
+    # A checked deal left unbought holds the auto-scan for 10 seconds.
+    assert ns.Buy.HOLD_SECONDS == 10
     lua.execute(f"clock = clock + {int(ns.Buy.HOLD_SECONDS) - 1}")
     assert ns.UI.AutoScan() is False
     lua.execute("clock = clock + 1")
     assert ns.UI.AutoScan() is True and ns.Buy.Active() is None, "auto-scan carries on after Check"
+    finish()
+    # Right after a scan, a Check makes the next one come 10 s after the
+    # click, not after the usual pause between scans.
+    deal = ns.Scanner.Deals()[1]
+    assert ns.Buy.Check(deal) is True
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", deal.itemKey)
+    lua.execute("clock = clock + 9")
+    assert ns.UI.AutoScan() is False
+    lua.execute("clock = clock + 1")
+    assert ns.UI.AutoScan() is True, "10 seconds after the click"
     finish()
     assert ns.Buy.Purchase(deal)[0] is False, "the old row cannot be bought without a new check"
     # A row left mid-check by a closed auction house does not hold it forever.
@@ -592,10 +603,10 @@ def test_auto_scan(files):
     ns.UI.Toggle()
     assert not ns.UI.IsShown() and ns.UI.AutoScan() is False
     ns.UI.Toggle()
-    assert ns.Scanner.IsScanning() and count("SendBrowseQuery") == 5, "showing the window scans when due"
+    assert ns.Scanner.IsScanning() and count("SendBrowseQuery") == 6, "showing the window scans when due"
     g.fire("AUCTION_HOUSE_CLOSED")
     lua.execute("clock = clock + 600")
-    assert ns.UI.AutoScan() is False and count("SendBrowseQuery") == 5
+    assert ns.UI.AutoScan() is False and count("SendBrowseQuery") == 6
 
     # Another window's search during a scan: the scan is dropped and the
     # deals from the last full scan stay up.

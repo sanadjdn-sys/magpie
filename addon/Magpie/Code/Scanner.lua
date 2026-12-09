@@ -316,6 +316,13 @@ local RETURN_PAUSE = 10
 Scanner.RETURN_PAUSE = RETURN_PAUSE
 
 -- Called when the Magpie window is shown again.
+-- A Check or Buy click: the auto-scan waits RETURN_PAUSE from the click,
+-- not the longer pause between scans.
+function Scanner.Clicked()
+    state.rested = now()
+    state.cut = true
+end
+
 function Scanner.Returned()
     state.back = true
 end
