@@ -316,6 +316,15 @@ function Sell.OpenInGame(entry)
     if not (frame and frame.SetPostItem and ItemLocation and ItemLocation.CreateFromBagAndSlot) then
         return false, "open the auction house's own Sell tab and post it there"
     end
+    -- One hand-over per click: a second click within two seconds does nothing.
+    local now = GetTime and GetTime() or 0
+    if entry.handedAt and now - entry.handedAt < 2 then return true end
+    entry.handedAt = now
+    -- The game's Sell page asks the auction house for the item's listings as
+    -- soon as the item is put on it. A Magpie scan still asking for pages
+    -- at the same moment makes the game say "you are doing that too fast",
+    -- so the scan is stopped first. Magpie itself sends nothing.
+    if ns.Scanner.IsScanning() then ns.Scanner.OnOtherSearch() end
     local location = ItemLocation:CreateFromBagAndSlot(entry.bag, entry.slot)
     if ns.UI and ns.UI.IsDocked and ns.UI.IsDocked() then ns.UI.Hide() end
     local ok, err = pcall(frame.SetPostItem, frame, location)
@@ -328,18 +337,16 @@ function Sell.OpenInGame(entry)
         local sell = frame[name]
         local shown = sell and (not sell.IsShown or sell:IsShown())
         if shown and sell.PriceInput and sell.PriceInput.SetAmount then
+            -- Only the price box is filled; the page's own amount is left as the game sets it.
             filled = pcall(sell.PriceInput.SetAmount, sell.PriceInput, entry.price) or filled
-            if sell.QuantityInput and sell.QuantityInput.SetQuantity then
-                pcall(sell.QuantityInput.SetQuantity, sell.QuantityInput, entry.post)
-            end
-            debug("%s price %d, quantity %d filled: %s", name, entry.price, entry.post, show(filled))
+            debug("%s price %d filled: %s", name, entry.price, show(filled))
         end
     end
     entry.stage, entry.handed, entry.note = "sent", true, nil
     if pending and pending.entry == entry then pending = nil end
     if filled then
-        ns.Print(("%s x%d is on the game's Sell page at %s each. Press the game's Post button to list it."):format(
-            ns.ItemLabel(entry.itemID), entry.post, ns.FormatMoney(entry.price)))
+        ns.Print(("%s is on the game's Sell page at %s each. Check the amount and press the game's Post button."):format(
+            ns.ItemLabel(entry.itemID), ns.FormatMoney(entry.price)))
     else
         ns.Print(("%s is on the game's Sell page. Set the price to %s each and press the game's Post button."):format(
             ns.ItemLabel(entry.itemID), ns.FormatMoney(entry.price)))
