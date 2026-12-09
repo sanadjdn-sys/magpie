@@ -334,7 +334,6 @@ function UI.AutoScan()
             return false
         end
     end
-    sortKey = nil
     return (ns.Scanner.Start(true))
 end
 
@@ -353,15 +352,15 @@ local function sortValue(deal, key)
     return deal[key] or -1
 end
 
--- Sorts the deals by a column. The first click puts the biggest numbers on
--- top (names run A to Z); clicking the same column again turns it round.
-function UI.SortBy(key)
-    if sortKey == key then
-        sortDown = not sortDown
-    else
-        sortKey, sortDown = key, key ~= "name"
-    end
-    local down = sortDown
+-- The chosen sort is kept between scans and sessions.
+local function saveSort()
+    MagpieDB = MagpieDB or {}
+    MagpieDB.dealSort = sortKey and { key = sortKey, down = sortDown } or nil
+end
+
+local function applySort()
+    local key, down = sortKey, sortDown
+    if not key then return end
     table.sort(ns.Scanner.Deals(), function(a, b)
         local left, right = sortValue(a, key), sortValue(b, key)
         if left ~= right then
@@ -371,12 +370,49 @@ function UI.SortBy(key)
         if a.itemID ~= b.itemID then return a.itemID < b.itemID end
         return (a.unitPrice or 0) < (b.unitPrice or 0)
     end)
+end
+
+-- Sorts the deals by a column. The first click puts the biggest numbers on
+-- top (names run A to Z), the second turns it round, and the third goes
+-- back to Magpie's own order, best deal first. The sort stays on through
+-- new scans until it is changed.
+function UI.SortBy(key)
+    local first = key ~= "name"
+    if sortKey ~= key then
+        sortKey, sortDown = key, first
+    elseif sortDown == first then
+        sortDown = not sortDown
+    else
+        sortKey, sortDown = nil, nil
+        ns.Deals.Sort(ns.Scanner.Deals())
+    end
+    saveSort()
+    applySort()
     offset = 0
     UI.Refresh()
     return sortKey, sortDown
 end
 
+-- Called after a scan: the new deals in the order the player chose.
+function UI.Resort()
+    if not sortKey and MagpieDB and type(MagpieDB.dealSort) == "table" then
+        sortKey, sortDown = MagpieDB.dealSort.key, MagpieDB.dealSort.down
+    end
+    applySort()
+end
+
 function UI.Sorted() return sortKey, sortDown end
+
+-- The arrow drawn after every Deals heading: dim pointing down on columns
+-- not sorted by, bright and pointing the sort's way on the one that is.
+local ARROW = "Interface\\Buttons\\UI-SortArrow"
+function UI.SortMark(key)
+    if sortKey == key then
+        if sortDown then return (" |T%s:10:10:0:0:16:16:0:16:0:16:46:184:204|t"):format(ARROW) end
+        return (" |T%s:10:10:0:0:16:16:0:16:16:0:46:184:204|t"):format(ARROW)
+    end
+    return (" |T%s:10:10:0:0:16:16:0:16:0:16:110:110:110|t"):format(ARROW)
+end
 
 -- One click moves one deal one step. Returns what the step returned.
 function UI.Click(deal)
@@ -589,7 +625,6 @@ local function build()
     local function startScan()
         ns.Buy.Reset()
         if mode ~= "deals" then UI.SetMode("deals") end
-        sortKey = nil
         local ok, problem = ns.Scanner.Start()
         if not ok then ns.Print(problem .. ".") end
     end
@@ -675,6 +710,17 @@ local function build()
             header.label:SetText(column.title)
             if name == "deals" then
                 header:SetScript("OnClick", function() UI.SortBy(column.key) end)
+                header:SetScript("OnEnter", function()
+                    if not GameTooltip then return end
+                    pcall(function()
+                        GameTooltip:SetOwner(header, "ANCHOR_TOP")
+                        GameTooltip:SetText("Sort by " .. column.title)
+                        GameTooltip:AddLine("Click: highest first. Again: lowest first. A third time: best deals first.", 0.8, 0.8, 0.8, true)
+                        GameTooltip:AddLine("The sort stays on for new scans.", 0.6, 0.6, 0.6, true)
+                        GameTooltip:Show()
+                    end)
+                end)
+                header:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
             end
             header:Hide()
             headers[name][column.key] = header
@@ -788,8 +834,16 @@ local function drawHeaders()
             if header then
                 if name == mode then
                     local mark = ""
-                    if name == "deals" and sortKey == column.key then mark = sortDown and " v" or " ^" end
+                    if name == "deals" then mark = UI.SortMark(column.key) end
                     header.label:SetText(column.title .. mark)
+                    -- The heading sorted by stands out in the accent colour.
+                    if header.label.SetTextColor then
+                        if name == "deals" and sortKey == column.key then
+                            header.label:SetTextColor(0.18, 0.72, 0.8)
+                        else
+                            header.label:SetTextColor(0.55, 0.6, 0.67)
+                        end
+                    end
                     header:Show()
                 else
                     header:Hide()
@@ -1169,7 +1223,7 @@ ns.Scanner.OnChange(function(what)
     else
         if what == "scan" then
             offset = 0
-            sortKey = nil
+            UI.Resort()
             -- Names arrive from the server a moment after they are first asked for.
             if C_Timer and C_Timer.After then C_Timer.After(1.5, UI.Refresh) end
         end
