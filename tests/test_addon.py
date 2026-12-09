@@ -647,6 +647,24 @@ def test_scan_stalls(files):
     g.page()
     assert not ns.Scanner.IsScanning()
 
+    # Check pressed while a scan is still paging: the scan gives way first,
+    # and a lookup the game never answers fails instead of blocking auto-scan.
+    lua.execute("runTimers = false; timers = {}; C_Timer.After = function(s, fn) timers[#timers + 1] = fn end")
+    deal = lua.eval("{ itemID = 818, itemKey = { itemID = 818, itemLevel = 1, itemSuffix = 0 }, usual = 200000, stage = 'found' }")
+    assert ns.Scanner.Start() is True
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert ns.Buy.Check(deal) is True
+    assert not ns.Scanner.IsScanning() and deal.stage == "checking"
+    lua.execute("timers[#timers]()")
+    assert deal.stage == "failed" and "did not answer" in (deal.note or "") + g.output(), deal.stage
+    # An old timer does not fail a newer check.
+    assert ns.Buy.Check(deal) is True
+    assert ns.Buy.Check(deal) is True
+    lua.execute("timers[#timers - 1]()")
+    assert deal.stage == "checking"
+    lua.execute("runTimers = false; C_Timer.After = function(_, fn) if runTimers then fn() end end")
+    deal.stage = "failed"
+
     # The game's Buy page showing favourites takes the browse list over.
     lua.execute("C_AuctionHouse.SearchForFavorites = function() end")
     assert ns.Scanner.Start() is True
