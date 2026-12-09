@@ -32,6 +32,61 @@ local function fail(deal, message)
     if active == deal then active = nil end
 end
 
+-- A deal a check turned down is remembered for a while, with the cheapest
+-- price and the number listed the scan saw, so the next scans leave it out.
+-- It shows again once those change (a cheaper listing, or rivals sold) or
+-- the memory runs out.
+Buy.REMEMBER_SECONDS = 3 * 3600
+
+local function keyText(key)
+    return ("%d:%d:%d"):format(key.itemID or 0, key.itemLevel or 0, key.itemSuffix or 0)
+end
+
+local function checkedStore()
+    MagpieDB = MagpieDB or {}
+    MagpieDB.checked = MagpieDB.checked or {}
+    return MagpieDB.checked
+end
+
+local function remember(deal)
+    if deal.kind == "shop" or deal.kind == "watch" or type(deal.itemKey) ~= "table" then return end
+    local price = deal.scanPrice or deal.unitPrice
+    if not price then return end
+    checkedStore()[keyText(deal.itemKey)] = { at = time(), price = price, listed = deal.listed }
+end
+
+-- True when a scan row is one a check already turned down and nothing about
+-- its listings has changed since.
+function Buy.TurnedDown(key, minPrice, listed)
+    local store = checkedStore()
+    local entry = key and store[keyText(key)]
+    if not entry then return false end
+    if time() - entry.at > Buy.REMEMBER_SECONDS then
+        store[keyText(key)] = nil
+        return false
+    end
+    if minPrice < entry.price or (entry.listed and listed and listed < entry.listed) then
+        store[keyText(key)] = nil -- cheaper now, or fewer to undercut: worth a look again
+        return false
+    end
+    return true
+end
+
+function Buy.ForgetChecks()
+    local count = 0
+    for key in pairs(checkedStore()) do
+        checkedStore()[key] = nil
+        count = count + 1
+    end
+    return count
+end
+
+-- A check that found the deal does not pay.
+local function dud(deal, message)
+    remember(deal)
+    return fail(deal, message)
+end
+
 local function sameKey(a, b, idOnly)
     if idOnly then return type(a) == "table" and type(b) == "table" and a.itemID == b.itemID end
     return type(a) == "table" and type(b) == "table" and a.itemID == b.itemID
@@ -145,7 +200,7 @@ local function onItemResults(itemKey)
             end
         end
     end
-    if not best then return fail(deal, "no buyout listed any more") end
+    if not best then return dud(deal, "no buyout listed any more") end
     -- Shopping: the cheapest listing is taken as long as it is within the
     -- player's own price, whatever the usual price is.
     if deal.kind == "shop" then
@@ -161,12 +216,12 @@ local function onItemResults(itemKey)
     end
     local fresh, reason = ns.Deals.Evaluate(deal.itemID, best.unit, best.quantity,
         deal.kind == "vendor" and deal.reference or nil, nil, deal.itemKey.itemSuffix, true)
-    if not fresh then return fail(deal, "gone (" .. tostring(reason) .. ")") end
+    if not fresh then return dud(deal, "gone (" .. tostring(reason) .. ")") end
     if fresh.kind == "market" then
         -- The next listing up is what this one would have to be sold under.
         local profit = resale(deal, second, best.unit, best.quantity, ns.settings)
         if not profit then
-            return fail(deal, "others are listed at " .. ns.FormatMoney(second) .. ", too little profit")
+            return dud(deal, "others are listed at " .. ns.FormatMoney(second) .. ", too little profit")
         end
         fresh.profit = profit
         fresh.discount = math.max(0, 1 - best.unit / deal.reference)
@@ -229,14 +284,14 @@ local function onCommodityResults(itemID)
         end
     end
     if quantity == 0 then
-        return fail(deal, shopping and "none at your price" or "gone (not cheap enough now)")
+        return (shopping and fail or dud)(deal, shopping and "none at your price" or "gone (not cheap enough now)")
     end
     local profit
     if shopping then
         profit = deal.reference > 0 and ns.Deals.NetSale(deal.reference, settings) * quantity - total or 0
     elseif deal.kind == "vendor" then
         profit = deal.reference * quantity - total
-        if profit < settings.minProfit then return fail(deal, "gone (profit too small)") end
+        if profit < settings.minProfit then return dud(deal, "gone (profit too small)") end
     elseif deal.kind == "watch" then
         profit = ns.Deals.NetSale(deal.reference, settings) * quantity - total
     else
@@ -251,9 +306,9 @@ local function onCommodityResults(itemID)
         profit = resale(deal, rival, total / quantity, quantity, settings)
         if not profit then
             if rival and rival - 1 < deal.reference then
-                return fail(deal, "others are listed at " .. ns.FormatMoney(rival) .. ", too little profit")
+                return dud(deal, "others are listed at " .. ns.FormatMoney(rival) .. ", too little profit")
             end
-            return fail(deal, "gone (profit too small)")
+            return dud(deal, "gone (profit too small)")
         end
     end
     deal.unitPrice, deal.quantity, deal.cost = total / quantity, quantity, total

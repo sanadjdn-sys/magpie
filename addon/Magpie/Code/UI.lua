@@ -523,6 +523,9 @@ function UI.StatusLine()
     end
     local slow = scanner.Slow() > 0
         and (" %d slow sellers left out."):format(scanner.Slow()) or ""
+    if scanner.Checked and scanner.Checked() > 0 then
+        slow = slow .. (" %d checked, hidden."):format(scanner.Checked())
+    end
     return ("%s %d deals from %d items scanned %d min ago.%s"):format(prices,
         #scanner.Deals(), scanner.Seen(), math.floor((time() - scanner.ScannedAt()) / 60), slow)
 end

@@ -99,7 +99,7 @@ end
 -- Turns browse rows into ranked deals. Each row is one kind of item with its
 -- lowest price and the number listed.
 function Scanner.Evaluate(results, settings)
-    local variants, slow = {}, 0
+    local variants, slow, checked = {}, 0, 0
     for _, row in ipairs(results) do
         local id = row.itemKey and row.itemKey.itemID
         if id then variants[id] = (variants[id] or 0) + 1 end
@@ -125,9 +125,14 @@ function Scanner.Evaluate(results, settings)
                 and ((key.itemSuffix and key.itemSuffix ~= 0) or variants[key.itemID] > 1) then
                 deal = nil
             end
+            -- Checked already and turned down, with nothing changed since.
+            if deal and deal.kind ~= "watch" and ns.Buy.TurnedDown(key, row.minPrice, row.totalQuantity) then
+                deal, checked = nil, checked + 1
+            end
             if deal then
                 deal.itemKey = key
                 deal.listed = row.totalQuantity
+                deal.scanPrice = row.minPrice
                 -- Now comes from the hourly price file. When the cheapest
                 -- price or the number listed differs from the file's, the
                 -- listings have moved since and Now may be out of date.
@@ -149,6 +154,7 @@ function Scanner.Evaluate(results, settings)
             end
         end
     end
+    state.checked = checked
     return ns.Deals.Sort(deals), slow
 end
 
@@ -211,6 +217,10 @@ local function finish(reason)
         if state.slow > 0 then
             ns.Print(("%d cheap items left out because they rarely sell (under %s a day)."):format(
                 state.slow, tostring(ns.settings.minSalesPerDay)))
+        end
+        if Scanner.Checked() > 0 then
+            ns.Print(("%d deals hidden: you checked them and they did not pay. /magpie recheck shows them again."):format(
+                Scanner.Checked()))
         end
         announce(#state.deals)
         local matched, versioned = Scanner.VersionMatches(results)
@@ -354,6 +364,7 @@ function Scanner.Pages() return state.run and state.run.pages or 0 end
 function Scanner.Deals() return state.deals end
 function Scanner.Seen() return state.seen end
 function Scanner.Slow() return state.slow end
+function Scanner.Checked() return state.checked or 0 end
 function Scanner.ScannedAt() return state.scannedAt end
 
 -- The skip list: items the player never wants flagged again.
