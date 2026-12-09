@@ -120,6 +120,7 @@ function Buy.Check(deal)
     end
     active = deal
     deal.since = time()
+    ns.Scanner.Clicked()
     deal.stage, deal.note = "checking", nil
     -- A check starts again from the usual price, not from what the last
     -- check found others listing at.
@@ -329,6 +330,7 @@ end
 -- Step 2, from a click: buy the item auction, or ask for a commodity quote.
 function Buy.Purchase(deal)
     deal.since = time()
+    ns.Scanner.Clicked()
     if deal ~= active or deal.stage ~= "ready" then return false, "check the item first" end
     if not ns.Scanner.IsOpen() then return false, "open the auction house first" end
     if not canAfford(deal.cost) then return false, "not enough gold" end
@@ -362,6 +364,7 @@ end
 -- Step 3, from a click, commodities only: accept the quote.
 function Buy.Confirm(deal)
     deal.since = time()
+    ns.Scanner.Clicked()
     if deal ~= active or deal.stage ~= "confirm" then return false, "nothing to confirm" end
     if not canAfford(deal.cost) then return false, "not enough gold" end
     local ok, err = api("ConfirmCommoditiesPurchase", deal.itemID, deal.quantity)
@@ -395,9 +398,9 @@ function Buy.Active() return active end
 
 -- Whether the auto-scan should wait: a deal is being looked up, has been
 -- looked up and waits for its Buy click, or is being bought. A fresh scan
--- would replace the row under the player's mouse. The wait is short: a deal
--- left unbought for HOLD_SECONDS lets the auto-scan carry on.
-Buy.HOLD_SECONDS = 45
+-- would replace the row under the player's mouse. The wait is short (Zach:
+-- 10 seconds after a Check or Buy), then the auto-scan carries on.
+Buy.HOLD_SECONDS = 10
 function Buy.HoldsScan()
     if not active then return false end
     local stage = active.stage
