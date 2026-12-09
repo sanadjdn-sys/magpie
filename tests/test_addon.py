@@ -1177,7 +1177,7 @@ def test_polish(files):
     # The menu's buttons change the same settings as the chat command.
     assert "discount is now 45%" in ns.Settings.Step("discount", 1)
     assert abs(settings.maxPriceRatio - 0.55) < 1e-9
-    assert "profit is now 90s 00c" in ns.Settings.Step("profit", -1), "10 silver steps under 1g"
+    assert "profit is now 90s" in ns.Settings.Step("profit", -1), "10 silver steps under 1g"
     for _ in range(12):
         ns.Settings.Step("profit", -1)
     assert settings.minProfit == 0, "steps stop at the lowest allowed value"
@@ -1203,14 +1203,14 @@ def test_polish(files):
     box.scripts.OnEditFocusGained(box)
     box.label = "65s"
     box.scripts.OnEditFocusLost(box)
-    assert settings.minProfit == 6500 and box.label == "65s 00c"
+    assert settings.minProfit == 6500 and box.label == "65s"
     box.scripts.OnEditFocusGained(box)
     box.scripts.OnEditFocusLost(box)
     assert settings.minProfit == 6500, "leaving the box untouched changes nothing"
     box.scripts.OnEditFocusGained(box)
     box.label = "9g"
     box.scripts.OnEscapePressed(box)
-    assert settings.minProfit == 6500 and box.label == "65s 00c", "Escape drops what was typed"
+    assert settings.minProfit == 6500 and box.label == "65s", "Escape drops what was typed"
     box.scripts.OnEditFocusGained(box)
     box.label = "0"
     box.scripts.OnEnterPressed(box)
@@ -1856,7 +1856,7 @@ def main():
     # Settings can be read and changed in game.
     g.slash("set")
     text = g.output()
-    assert "discount = 40%" in text and "profit = 1g 00s 00c" in text and "hours =" not in text, text
+    assert "discount = 40%" in text and "profit = 1g" in text and "hours =" not in text, text
     assert ns.Deals.Evaluate(774, 10000, 1)[1] == "not enough history"
     g.slash("set hours 5")
     assert "no setting called hours" in g.output(), "how much history is needed is built in"
@@ -1866,7 +1866,7 @@ def main():
     assert "discount is now 95%" in g.output()
     assert ns.Deals.Evaluate(2589, 40000, 1)[1] == "not cheap enough"
     g.slash("set profit 0.5")
-    assert "profit is now 50s 00c" in g.output() and g.MagpieDB.settings.minProfit == 5000
+    assert "profit is now 50s" in g.output() and g.MagpieDB.settings.minProfit == 5000
     g.slash("set spend 0")
     assert "spend needs a number from 0.01 to 1000000" in g.output()
     g.slash("set spend lots")
