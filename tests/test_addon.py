@@ -487,6 +487,16 @@ def test_going(files):
     assert "quick|hold|both" in g.output()
     ns.UI.SetSellMode("both")
     assert ns.Deals.Evaluate(2, 100000).profit == held.profit
+    # On the window: tick boxes, one ticked at a time.
+    ns.UI.Show()
+    boxes = ns.UI.SellModeBoxes()
+    assert boxes.both.kind == "CheckButton" and boxes.both.checked and not boxes.quick.checked
+    boxes.hold.scripts.OnClick(boxes.hold)
+    assert ns.settings.sellMode == "hold" and boxes.hold.checked
+    assert not boxes.both.checked and not boxes.quick.checked
+    boxes.hold.scripts.OnClick(boxes.hold)
+    assert boxes.hold.checked, "clicking the ticked one keeps it ticked"
+    ns.UI.SetSellMode("both")
     # Quick-only with a stale Now: left out of a scan.
     rows = lua.eval("""{ { itemKey = { itemID = 10, itemLevel = 1, itemSuffix = 0 }, minPrice = 65000, totalQuantity = 5 },
         { itemKey = { itemID = 10, itemLevel = 2, itemSuffix = 0 }, minPrice = 65000, totalQuantity = 9 } }""")
