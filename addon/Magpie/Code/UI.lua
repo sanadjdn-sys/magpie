@@ -620,15 +620,17 @@ function UI.GraphMarks(entry)
 end
 
 UI.SELL_MODES = {
-    { key = "quick", label = "Quick", width = 52,
+    { key = "quick", label = "Quick", width = 64,
       help = "Deals you can relist straight away just under the other listings up now." },
-    { key = "hold", label = "Hold", width = 48,
+    { key = "hold", label = "Hold", width = 58,
       help = "Deals worth it if you wait to sell at the 5-day average." },
-    { key = "both", label = "Both", width = 48,
+    { key = "both", label = "Both", width = 58,
       help = "Deals where either way pays. Profit is from the lower of the two prices." },
 }
 
--- From the Quick / Hold / Both buttons, or /magpie mode.
+function UI.SellModeBoxes() return sellModeBar end
+
+-- From the Quick / Hold / Both tick boxes, or /magpie mode.
 function UI.SetSellMode(key)
     local valid = false
     for _, choice in ipairs(UI.SELL_MODES) do if choice.key == key then valid = true end end
@@ -679,26 +681,39 @@ local function build()
 
     -- On the Deals tab: which way the player sells, which decides what
     -- counts as a deal and the profit shown.
+    -- Game-style tick boxes, so they read as a choice rather than actions;
+    -- only one is ticked at a time.
     sellModeBar = {}
     local right = refreshButton
     for i = #UI.SELL_MODES, 1, -1 do
         local choice = UI.SELL_MODES[i]
-        local button = Skin.Button(window, choice.width)
-        button:SetPoint("RIGHT", right, "LEFT", right == refreshButton and -10 or -2, 0)
-        button:SetText(choice.label)
-        button:SetScript("OnClick", function() UI.SetSellMode(choice.key) end)
-        if button.HookScript then
-            button:HookScript("OnEnter", function(self)
-                if not GameTooltip then return end
-                GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-                GameTooltip:AddLine(choice.label .. " sell")
-                GameTooltip:AddLine(choice.help, 1, 1, 1, true)
-                GameTooltip:Show()
-            end)
-            button:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-        end
-        sellModeBar[choice.key] = button
-        right = button
+        local box = CreateFrame("CheckButton", nil, window)
+        box:SetSize(22, 22)
+        box:SetNormalTexture("Interface\\Buttons\\UI-CheckBox-Up")
+        box:SetPushedTexture("Interface\\Buttons\\UI-CheckBox-Down")
+        box:SetHighlightTexture("Interface\\Buttons\\UI-CheckBox-Highlight", "ADD")
+        box:SetCheckedTexture("Interface\\Buttons\\UI-CheckBox-Check")
+        local text = Skin.Text(box, 12)
+        text:SetPoint("LEFT", box, "RIGHT", 0, 1)
+        text:SetText(choice.label)
+        -- The word is part of the box: clicking it ticks the box too.
+        if box.SetHitRectInsets then box:SetHitRectInsets(0, -(choice.width - 22), 0, 0) end
+        box:SetPoint("RIGHT", right, "LEFT", -(choice.width - 22) - (right == refreshButton and 8 or 2), 0)
+        box:SetScript("OnClick", function()
+            UI.SetSellMode(choice.key)
+            UI.Refresh() -- a click on the ticked one leaves it ticked
+        end)
+        box:SetScript("OnEnter", function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            GameTooltip:AddLine(choice.label .. " sell")
+            GameTooltip:AddLine(choice.help, 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        box:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        box.choice = choice.key
+        sellModeBar[choice.key] = box
+        right = box
     end
 
     local previous = scanButton
@@ -918,7 +933,8 @@ local function drawHeaders()
         local current = ns.settings.sellMode or "both"
         for key, button in pairs(sellModeBar) do
             if mode == "deals" then button:Show() else button:Hide() end
-            button:SetActive(key == current)
+            button:SetChecked(key == current)
+            button.checked = key == current
         end
     end
     if refreshButton then
