@@ -193,7 +193,23 @@ function Auctions.Refresh()
     return true
 end
 
+-- Gold from a sale reaches the mailbox after a delay. The game says how
+-- long for a sold auction it still lists (timeLeftSeconds); when it does
+-- not, an hour from when Magpie saw the sale is the estimate.
+Auctions.MAIL_DELAY = 3600
+
+function Auctions.MailText(entry)
+    if not entry.mailAt then return "gold in the mail" end
+    local left = entry.mailAt - time()
+    if left <= 0 then return "gold in the mail" end
+    local when = left >= 3600 and ("%dh %02dm"):format(math.floor(left / 3600), math.floor(left % 3600 / 60))
+        or ("%d min"):format(math.max(1, math.ceil(left / 60)))
+    return (entry.mailGuess and "gold in about " or "gold in ") .. when
+end
+
 local function read()
+    local before = {}
+    for _, entry in ipairs(list or {}) do before[entry.auctionID] = entry end
     loading, loadedAt, list = false, time(), {}
     local okN, count = api("GetNumOwnedAuctions")
     for index = 1, (okN and count or 0) do
@@ -214,6 +230,18 @@ local function read()
                 undercut = not sold and low > 0 and low < unit,
                 stage = sold and "sold" or "listed",
             }
+            if ns.Sell and ns.Sell.debug then
+                ns.Print(("owned auction %d: status %s, timeLeftSeconds %s"):format(
+                    info.auctionID, tostring(info.status), tostring(info.timeLeftSeconds)))
+            end
+            if sold then
+                local entry, seen = list[#list], before[info.auctionID]
+                if info.timeLeftSeconds and info.timeLeftSeconds > 0 then
+                    entry.mailAt = time() + info.timeLeftSeconds
+                elseif seen and seen.mailAt then
+                    entry.mailAt, entry.mailGuess = seen.mailAt, seen.mailGuess
+                end
+            end
             if sold then ns.Ledger.Sold(info.auctionID, itemID, quantity, unit * quantity) end
         end
     end
@@ -289,7 +317,7 @@ function Auctions.RowText(entry)
     local text = ("%s x%d  "):format(name or ("item " .. entry.itemID), entry.quantity)
     if entry.character then text = text .. ("(on %s) "):format(shortName(entry.character)) end
     if entry.sold then
-        return text .. ("sold for %s each, the gold is in your mailbox"):format(ns.FormatMoney(entry.unit))
+        return text .. ("sold for %s each, %s"):format(ns.FormatMoney(entry.unit), Auctions.MailText(entry))
     end
     text = text .. ("yours %s each, lowest listed %s"):format(ns.FormatMoney(entry.unit),
         entry.lowest > 0 and ns.FormatMoney(entry.lowest) or "unknown")
@@ -347,9 +375,10 @@ frame:SetScript("OnEvent", function(_, event, auctionID)
                     ns.Print(("cancelled your auction of %s. It is in your mailbox."):format(ns.ItemLabel(entry.itemID)))
                 elseif not entry.sold then
                     entry.sold, entry.undercut, entry.stage = true, false, "sold"
+                    entry.mailAt, entry.mailGuess = time() + Auctions.MAIL_DELAY, true
                     ns.Ledger.Sold(entry.auctionID, entry.itemID, entry.quantity, entry.unit * entry.quantity)
-                    ns.Print(("sold %s x%d for %s. The gold is in your mailbox."):format(
-                        ns.ItemLabel(entry.itemID), entry.quantity, ns.FormatMoney(entry.unit * entry.quantity)))
+                    ns.Print(("sold %s x%d for %s, %s."):format(ns.ItemLabel(entry.itemID), entry.quantity,
+                        ns.FormatMoney(entry.unit * entry.quantity), Auctions.MailText(entry)))
                 end
                 save()
                 break
