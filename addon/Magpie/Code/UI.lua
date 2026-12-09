@@ -353,11 +353,25 @@ end
 -- Starts a scan for the auto-scan setting when one is due. Never while a
 -- deal is being checked or bought, so the list does not change under a
 -- purchase. Returns true when a scan was started.
+-- The game's own page for buying one item is open. A scan's search would
+-- replace the listings it shows, and the game then answers "Item not found"
+-- when the player tries to buy one, so the auto-scan waits until it closes.
+function UI.GameBuyPageShown()
+    local frame = rawget(_G, "AuctionHouseFrame")
+    if type(frame) ~= "table" then return false end
+    for _, name in ipairs({ "ItemBuyFrame", "CommoditiesBuyFrame" }) do
+        local page = frame[name]
+        if type(page) == "table" and page.IsVisible and page:IsVisible() then return true end
+    end
+    return false
+end
+
 function UI.AutoScan()
     if mode ~= "deals" or not UI.IsShown() or not ns.Scanner.AutoDue() then return false end
     -- Only a deal the player is in the middle of holds it back, and only
     -- for a short while (Buy.HOLD_SECONDS).
     if ns.Buy.HoldsScan() then return false end
+    if UI.GameBuyPageShown() then return false end
     ns.Buy.Reset()
     return (ns.Scanner.Start(true))
 end

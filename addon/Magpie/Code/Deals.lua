@@ -74,7 +74,9 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
     -- either way is cheap enough and pays. With nothing else listed only
     -- holding is known.
     local average = record.marketValue
-    local now = not live and not record.exact and record.going and record.going > 0 and record.going or nil
+    -- A Check passes the next live listing up as `live`: that is Now then.
+    local now = type(live) == "number" and live > 0 and live
+        or (not live and not record.exact and record.going and record.going > 0 and record.going) or nil
     local hold = (Deals.NetSale(average, settings) - unitPrice) * quantity
     local quick = now and (Deals.NetSale(now, settings) - unitPrice) * quantity or nil
     -- Now only counts for a quick flip when it is believable: not far over

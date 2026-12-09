@@ -222,8 +222,8 @@ local function onItemResults(itemKey)
         return refresh()
     end
     local fresh, reason = ns.Deals.Evaluate(deal.itemID, best.unit, best.quantity,
-        deal.kind == "vendor" and deal.reference or nil, nil, deal.itemKey.itemSuffix, true)
-    if not fresh then return dud(deal, "gone (" .. tostring(reason) .. ")") end
+        deal.kind == "vendor" and deal.reference or nil, nil, deal.itemKey.itemSuffix, second or true)
+    if not fresh then return dud(deal, "not a deal now (" .. tostring(reason) .. ")") end
     if fresh.kind == "market" then
         -- The next listing up is what this one would have to be sold under.
         local profit = resale(deal, second, best.unit, best.quantity, ns.settings)

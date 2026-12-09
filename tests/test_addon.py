@@ -509,6 +509,17 @@ def test_going(files):
     quickRows = [(d.listed, bool(d.stale)) for d in ns.Scanner.Evaluate(rows)[0].values()]
     assert sorted(quickRows) == [(5, False), (9, True)], quickRows
     ns.settings.sellMode = "both"
+    # ... and a Check on one judges it by the next live listing up, not as gone.
+    ns.settings.sellMode = "quick"
+    g.fire("AUCTION_HOUSE_SHOW")
+    quickDeal = list(ns.Scanner.Evaluate(rows)[0].values())[0]
+    lua.execute("ah.items[10] = { { auctionID = 5, buyoutAmount = 65000, quantity = 1 }, { auctionID = 6, buyoutAmount = 120000, quantity = 4 } }")
+    assert ns.Buy.Check(quickDeal) is True
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", quickDeal.itemKey)
+    assert quickDeal.stage == "ready", quickDeal.note
+    assert quickDeal.profit == int(119999 * 0.95) - 65000
+    ns.Buy.Reset()
+    ns.settings.sellMode = "both"
     assert [d.itemID for d in ns.Deals.FromPriceFile().values()] == [1, 3, 4, 2, 10], \
         [d.itemID for d in ns.Deals.FromPriceFile().values()]
 
@@ -586,6 +597,11 @@ def test_auto_scan(files):
     assert ns.UI.AutoScan() is True, "10 seconds after the click"
     finish()
     assert ns.Buy.Purchase(deal)[0] is False, "the old row cannot be bought without a new check"
+    # Not while the game's own buy page is open: its listings would be replaced.
+    lua.execute(f"clock = clock + 600")
+    lua.execute("AuctionHouseFrame = AuctionHouseFrame or {}; AuctionHouseFrame.ItemBuyFrame = { IsVisible = function() return true end }")
+    assert ns.UI.AutoScan() is False
+    lua.execute("AuctionHouseFrame.ItemBuyFrame = nil")
     # A row left mid-check by a closed auction house does not hold it forever.
     lua.execute("clock = clock + 600")
     deal = ns.Scanner.Deals()[1]
