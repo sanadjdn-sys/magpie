@@ -113,12 +113,14 @@ local function onItemResults(itemKey)
         local ok, row = api("GetItemSearchResultInfo", deal.itemKey, index)
         if ok and type(row) == "table" and row.auctionID and not row.containsOwnerItem
             and row.buyoutAmount and row.buyoutAmount > 0 then
-            local quantity = row.quantity or 1
-            local unit = row.buyoutAmount / quantity
+            -- On this client an item row groups identical auctions: its
+            -- quantity is how many are up, its buyout the price of one, and
+            -- one purchase buys one of them.
+            local unit, many = row.buyoutAmount, (row.quantity or 1) > 1
             if not best or unit < best.unit then
                 if best then second = best.unit end
-                best = { unit = unit, quantity = quantity, auctionID = row.auctionID,
-                    total = row.buyoutAmount }
+                best = { unit = unit, quantity = 1, auctionID = row.auctionID, total = unit }
+                if many then second = unit end
             elseif not second or unit < second then
                 second = unit
             end
