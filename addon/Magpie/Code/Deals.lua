@@ -83,17 +83,24 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
     local trusted = now and now <= average * Deals.NOW_CAP and hold >= 0
     local cheapHold = unitPrice / average <= settings.maxPriceRatio
     local cheapQuick = trusted and unitPrice / now <= settings.maxPriceRatio
+    -- The player picks on the Deals window which way they sell: quick,
+    -- hold, or both (either way pays).
+    local sellMode = settings.sellMode or "both"
+    if sellMode == "quick" then cheapHold = false elseif sellMode == "hold" then cheapQuick = false end
     if not cheapHold and not cheapQuick then return nil, "not cheap enough" end
     if not (cheapHold and hold >= settings.minProfit)
         and not (cheapQuick and quick >= settings.minProfit) then
         return nil, "profit too small"
     end
 
-    -- The safer of the two prices is what the rest of Magpie goes by.
+    -- The safer of the two prices is what the rest of Magpie goes by, or
+    -- the one way of selling the player chose.
     local reference = now and now < average and now or average
+    if sellMode == "quick" then reference = now elseif sellMode == "hold" then reference = average end
     local ratio = unitPrice / reference
     local profit = (Deals.NetSale(reference, settings) - unitPrice) * quantity
     local best = trusted and math.max(quick, hold) or hold
+    if sellMode == "quick" then best = quick elseif sellMode == "hold" then best = hold end
     local quickOnly = not (cheapHold and hold >= settings.minProfit)
 
     -- Cheap, but hardly anyone buys it: left out, and counted by the scan.
