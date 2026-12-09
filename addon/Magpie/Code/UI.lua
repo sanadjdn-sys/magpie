@@ -267,7 +267,7 @@ UI.TabCells = {
     auctions = function(entry)
         local status
         if entry.sold then
-            status = "|cff40e040Sold|r, gold in the mail"
+            status = "|cff40e040Sold|r, " .. ns.Auctions.MailText(entry)
         elseif entry.stage == "cancelling" then
             status = "cancelling ..."
         elseif entry.stage == "failed" and entry.note then

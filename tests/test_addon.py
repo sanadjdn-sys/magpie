@@ -1658,7 +1658,7 @@ def test_shop_and_auctions(files):
     assert [(m.auctionID, m.sold, m.undercut) for m in mine] == [(73, True, False), (71, False, True), (72, False, False)]
     assert tuple(ns.Auctions.Counts()) == (3, 1, 1)
     assert "3 auctions: 1 undercut, 1 sold" in ns.UI.StatusLine()
-    assert "sold for 20g 00s 00c each, the gold is in your mailbox" in ns.Auctions.RowText(mine[0])
+    assert "sold for 20g 00s 00c each, gold in the mail" in ns.Auctions.RowText(mine[0])
     text = ns.Auctions.RowText(mine[1])
     assert "x10  yours 5g 00s 00c each, lowest listed 4g 00s 00c" in text and "(undercut)" in text and "11 h left" in text
     assert "30 min left" in ns.Auctions.RowText(mine[2]) and "undercut" not in ns.Auctions.RowText(mine[2])
@@ -1674,12 +1674,24 @@ def test_shop_and_auctions(files):
     g.fire("AUCTION_CANCELED", 72)
     text = g.output()
     assert "cancelled" not in text and "sold [" in text or "sold |H" in text, text
+    # Seen selling: the gold is about an hour away, counted down.
+    assert "gold in about 1h 00m" in text, text
+    g.clock = g.clock + 1500
+    assert "|cff40e040Sold|r, gold in about 35 min" == ns.UI.TabCells.auctions(mine[2]).status
+    g.clock = g.clock + 2200
+    assert "gold in the mail" in ns.Auctions.RowText(mine[2])
+    g.clock = g.clock - 3700
+    # When the game gives the time left on a sold auction, that is used as is.
+    sold73 = lua.eval("{ auctionID = 99, itemID = 818, quantity = 1, unit = 1, sold = true, mailAt = clock + 600 }")
+    assert ns.Auctions.MailText(sold73) == "gold in 10 min"
     assert tuple(ns.Auctions.Counts()) == (2, 0, 2)
     assert any(s.id == 72 for s in g.MagpieDB.sales.values())
     lua.execute("table.remove(MagpieDB.sales)")  # the checks below count from the owned list alone
 
     # Sales tracking: real income and profit, each sale counted once.
+    lua.execute("ah.owned[3].timeLeftSeconds = 1200")
     g.fire("OWNED_AUCTIONS_UPDATED")
+    assert ns.Auctions.MailText(list(ns.Auctions.List().values())[0]) == "gold in 20 min"
     sold = list(g.MagpieDB.sales.values())
     assert len(sold) == 1 and sold[0].id == 73 and sold[0].net == 190000 and sold[0].cost == 60000
     summary = ns.Ledger.SalesSummary()
