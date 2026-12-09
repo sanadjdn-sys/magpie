@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.16.2"
+ns.version = "0.16.3"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -48,16 +48,16 @@ ns.Options = {
       show = function(v) return ("%d%%"):format(math.floor((1 - v) * 100 + 0.5)) end },
     { name = "profit", key = "minProfit", low = 0, high = 100000, step = 0.5, money = true,
       label = "Smallest profit",
-      help = "smallest profit worth flagging, in gold (or like 50s, 1g 20s)",
+      help = "smallest profit worth flagging: 8 is 8g, and 8,50 or 8.50 or 8g50 or 8g 50s is 8g 50s",
       store = function(v) return math.floor(v * 10000 + 0.5) end,
       read = function(v) return v / 10000 end,
-      show = function(v) return ns.FormatMoney(v) end },
+      show = function(v) return ns.GoldText(v) end },
     { name = "spend", key = "maxSpendPerItem", low = 0.01, high = 1000000, step = 10, money = true,
       label = "Most to spend on one buy",
-      help = "most to spend on one purchase, in gold (or like 50s, 1g 20s)",
+      help = "most to spend on one purchase: 8 is 8g, and 8,50 or 8.50 or 8g50 or 8g 50s is 8g 50s",
       store = function(v) return math.floor(v * 10000 + 0.5) end,
       read = function(v) return v / 10000 end,
-      show = function(v) return ns.FormatMoney(v) end },
+      show = function(v) return ns.GoldText(v) end },
     { name = "sales", key = "minSalesPerDay", low = 0, high = 50, step = 0.1, slider = true,
       label = "Fewest sales a day",
       help = "leave out items that sell fewer than this many a day on your auction house, once sell speed is known",
@@ -109,14 +109,32 @@ function ns.SetOption(name, typed)
     return false, "no setting called " .. tostring(name) .. "."
 end
 
--- Reads an amount of money as typed: "1g 20s", "50s", "75c", or a plain
--- number of gold such as "0.5". Returns copper, or nil if it makes no sense.
+-- Gold and silver, without copper: "8g 50s", "8g", "50s".
+function ns.GoldText(copper)
+    copper = math.floor((tonumber(copper) or 0) + 0.5)
+    local gold, silver = math.floor(copper / 100 / 100), math.floor(copper / 100) % 100
+    if gold > 0 and silver > 0 then return ("%dg %02ds"):format(gold, silver) end
+    if gold > 0 then return ("%dg"):format(gold) end
+    if silver > 0 then return ("%ds"):format(silver) end
+    return copper > 0 and ("%dc"):format(copper) or "0g"
+end
+
+-- Reads an amount of money as typed. A plain number is gold, with a comma
+-- or a point before the silver: "8", "8,50", "8.50". Units work too:
+-- "8g50", "8g 50s", "50s", "1g 20s 5c". A bare number after the gold is
+-- silver, so no copper ever has to be typed. Returns copper, or nil if it
+-- makes no sense.
 function ns.ParseMoney(text)
-    text = tostring(text or ""):lower():gsub(",", ".")
+    text = tostring(text or ""):lower():gsub(",", "."):gsub("^%s+", ""):gsub("%s+$", "")
     local plain = tonumber((text:gsub("%s", "")))
     if plain then
         if plain < 0 then return nil end
         return math.floor(plain * 10000 + 0.5)
+    end
+    -- "8g50": the number after the gold is silver.
+    local gold, silver = text:match("^([%d%.]+)%s*g%a*%s*(%d+)$")
+    if gold and tonumber(gold) then
+        return math.floor(tonumber(gold) * 10000 + tonumber(silver) * 100 + 0.5)
     end
     local total, found = 0, false
     local rest = text:gsub("([%d%.]+)%s*([gsc])%a*", function(amount, unit)

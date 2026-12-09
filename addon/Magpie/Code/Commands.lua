@@ -76,14 +76,14 @@ local function showSettings()
 end
 
 local function setSetting(argument)
-    local name, value = (argument or ""):lower():match("^(%a+)%s*(%S*)$")
+    local name, value = (argument or ""):lower():match("^(%a+)%s*(.-)%s*$")
     if not name then return showSettings() end
     if name == "defaults" then
         ns.ResetOptions()
         ns.Print("settings are back to their defaults. Scan again to apply them.")
         return
     end
-    local ok, message = ns.SetOption(name, tonumber(value))
+    local ok, message = ns.TypeOption(name, value)
     ns.Print(message)
     if not ok and message:find("^no setting") then showSettings() end
 end
