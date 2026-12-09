@@ -134,6 +134,10 @@ function Sell.RowText(entry)
 end
 
 function Sell.ButtonLabel(entry)
+    if entry.handed and entry.stage == "sent" then return "Sell tab" end
+    if not (ns.settings and ns.settings.directPost) and (entry.stage == "found" or entry.stage == "failed") then
+        return "Sell " .. ns.FormatMoney(entry.total)
+    end
     if entry.fallback and (entry.stage == "found" or entry.stage == "failed") then return "Sell tab" end
     if entry.stage == "found" or entry.stage == "failed" then
         return "Post " .. ns.FormatMoney(entry.total)
@@ -236,10 +240,13 @@ function Sell.Post(entry, price)
         refresh()
         return true
     end
+    if entry.handed and entry.stage == "sent" then return Sell.OpenInGame(entry) end
     if entry.stage ~= "found" and entry.stage ~= "failed" then return false, "already posted" end
-    -- After the game ignored a post, the button hands the item to the
-    -- game's own Sell page instead.
-    if entry.fallback then return Sell.OpenInGame(entry) end
+    -- The game ignores posts sent by an addon on this client, so by default
+    -- the click puts the item on the game's own Sell page, priced, for the
+    -- player to press the game's Post button. Also after a direct post got
+    -- no answer.
+    if entry.fallback or not (ns.settings and ns.settings.directPost) then return Sell.OpenInGame(entry) end
     -- The game drops a post sent while it is still answering another
     -- request (a scan's pages, a search), so a busy moment is said plainly.
     local okReady, ready = api("IsThrottledMessageSystemReady")
@@ -314,8 +321,30 @@ function Sell.OpenInGame(entry)
     local ok, err = pcall(frame.SetPostItem, frame, location)
     debug("AuctionHouseFrame:SetPostItem(bag %d slot %d) -> %s %s", entry.bag, entry.slot, show(ok), show(err))
     if not ok then return false, "the game's Sell page refused the item" end
-    ns.Print(("%s is on the game's Sell page. Magpie suggests %s each; set it and press Post there."):format(
-        ns.ItemLabel(entry.itemID), ns.FormatMoney(entry.price)))
+    -- Magpie's price and amount go into the page's own boxes where it has
+    -- them; the player checks them and presses the game's Post button.
+    local filled = false
+    for _, name in ipairs({ "CommoditiesSellFrame", "ItemSellFrame" }) do
+        local sell = frame[name]
+        local shown = sell and (not sell.IsShown or sell:IsShown())
+        if shown and sell.PriceInput and sell.PriceInput.SetAmount then
+            filled = pcall(sell.PriceInput.SetAmount, sell.PriceInput, entry.price) or filled
+            if sell.QuantityInput and sell.QuantityInput.SetQuantity then
+                pcall(sell.QuantityInput.SetQuantity, sell.QuantityInput, entry.post)
+            end
+            debug("%s price %d, quantity %d filled: %s", name, entry.price, entry.post, show(filled))
+        end
+    end
+    entry.stage, entry.handed, entry.note = "sent", true, nil
+    if pending and pending.entry == entry then pending = nil end
+    if filled then
+        ns.Print(("%s x%d is on the game's Sell page at %s each. Press the game's Post button to list it."):format(
+            ns.ItemLabel(entry.itemID), entry.post, ns.FormatMoney(entry.price)))
+    else
+        ns.Print(("%s is on the game's Sell page. Set the price to %s each and press the game's Post button."):format(
+            ns.ItemLabel(entry.itemID), ns.FormatMoney(entry.price)))
+    end
+    refresh()
     return true
 end
 

@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.16.3"
+ns.version = "0.16.4"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -27,6 +27,7 @@ ns.defaults = {
     dealSound = true,        -- play a sound when a scan finds deals
     autoScan = false,        -- keep scanning while the Deals tab is open
     tooltipGraph = true,     -- price history graph under item tooltips
+    directPost = false,      -- post from Magpie's own button (the game ignores this on Forever so far)
     undercutAlerts = true,   -- say in chat when any character's auctions are undercut
     dealFlash = true,        -- flash the screen edges when a scan finds deals
     tooltipPrices = true,    -- show Magpie's value on item tooltips

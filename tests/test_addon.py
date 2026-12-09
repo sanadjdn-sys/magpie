@@ -945,6 +945,8 @@ def test_selling(files):
     g.fire("ADDON_LOADED", "Magpie")
     g.output()
     count = lambda name: len(list(g.calls(name).values()))
+    assert ns.settings.directPost is False, "the game's own Post button does the posting by default"
+    ns.settings.directPost = True
 
     assert ns.Sell.VersionFromLink("|cff1eff00|Hitem:818::::::::20:0::1:1:501:::|h[x]|h|r") == 501
     assert ns.Sell.VersionFromLink("|Hitem:3041::::::::1:1484:::::::::|h[y]|h") is None
@@ -1031,7 +1033,7 @@ def test_selling(files):
     posts = count("PostItem")
     assert ns.Sell.Post(cloth) is True and count("PostItem") == posts and g.postItems[1] == "bag0slot1"
     assert "on the game's Sell page" in g.output()
-    cloth.fallback = None
+    cloth.fallback, cloth.handed, cloth.stage = None, None, "failed"
     # A busy auction house, an error line and a blocked call are each said plainly.
     lua.execute("C_AuctionHouse.IsThrottledMessageSystemReady = function() return false end")
     assert "busy" in ns.Sell.Post(cloth)[1]
@@ -1048,8 +1050,26 @@ def test_selling(files):
     assert ns.Sell.Post(cloth) is True
     g.fire("ADDON_ACTION_BLOCKED", "Magpie", "C_AuctionHouse.PostItem()")
     assert cloth.stage == "failed" and "blocked Magpie" in cloth.note and ns.Sell.ButtonLabel(cloth) == "Sell tab"
-    cloth.fallback = None
+    cloth.fallback, cloth.handed, cloth.stage = None, None, "failed"
     lua.execute("C_AuctionHouse.IsThrottledMessageSystemReady = nil")
+
+    # By default a click hands the item, priced, to the game's own Sell page.
+    ns.settings.directPost = False
+    lua.execute("""filled = {}
+        AuctionHouseFrame.ItemSellFrame = { PriceInput = {}, QuantityInput = {} }
+        function AuctionHouseFrame.ItemSellFrame.PriceInput:SetAmount(v) filled.price = v end
+        function AuctionHouseFrame.ItemSellFrame.QuantityInput:SetQuantity(v) filled.quantity = v end""")
+    cloth.stage = "found"
+    assert ns.Sell.ButtonLabel(cloth) == "Sell " + ns.FormatMoney(cloth.total)
+    posts = count("PostItem")
+    g.output()
+    assert ns.Sell.Post(cloth) is True and count("PostItem") == posts, "Magpie itself posts nothing"
+    assert g.filled.price == cloth.price and g.filled.quantity == cloth.post
+    assert "Press the game's Post button" in g.output() and ns.Sell.ButtonLabel(cloth) == "Sell tab"
+    g.fire("AUCTION_HOUSE_AUCTION_CREATED", 1001)
+    assert cloth.stage == "posted"
+    ns.settings.directPost = True
+    cloth.handed, cloth.stage = None, "failed"
     # No event, but the stack left the bag: it went up.
     assert ns.Sell.Post(cloth) is True and cloth.stage == "sent"
     lua.execute("saved = bags[0][1]; bags[0][1] = nil; timers[#timers]()")
@@ -1640,7 +1660,9 @@ def test_shop_and_auctions(files):
     assert herb.post == 20 and ns.Sell.Adjust(herb, -5) == 15 and ns.Sell.Adjust(herb, -99) == 1
     assert ns.Sell.Adjust(herb, 99) == 20 and ns.Sell.SetAmount(herb, 12) == 12
     assert "12 of 20  post at" in ns.Sell.RowText(herb) and herb.total == herb.price * 12
+    ns.settings.directPost = True
     assert ns.Sell.Post(herb) is True
+    ns.settings.directPost = False
     posted = list(g.calls("PostCommodity").values())[-1].args
     assert posted[2] == 3 and posted[3] == 12, "48 hours, twelve of the stack"
     g.slash("set defaults")
