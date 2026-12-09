@@ -9,22 +9,33 @@ ns.UI = UI
 
 local ROWS = 12      -- rows shown in the floating window
 local MAX_ROWS = 20  -- rows built, for when the window sits in the taller auction house
-local ROW_HEIGHT = 22
+local ROW_HEIGHT = 26
 local WIDTH = 800
-local SCROLL_WIDTH = 12
+local SCROLL_WIDTH = 6
 local BUTTON_WIDTH = 120
 
--- The columns of the deals list. `width` is in pixels.
+-- The window is five bands, top to bottom: title, tabs, the open tab's
+-- controls, column headings over the rows, and a status bar.
+local TABS, TOOLBAR, HEAD, FOOT = 30, 40, 22, 26
+-- How much of the title strip's left end is left empty inside the auction
+-- house, for the portrait there (about 62 wide, reaching 22 into the window).
+local PORTRAIT_NOTCH = 70
+local TOP = ns.Skin.TITLE + 2 + TABS + TOOLBAR + HEAD -- where the first row starts
+local CHROME = TOP + FOOT + 4                         -- everything that is not rows
+local HEIGHT = CHROME + ROWS * ROW_HEIGHT
+
+-- The columns of the deals list. `width` is in pixels. `money` cells get
+-- their g, s and c coloured; `pill` draws a block behind the cell; `bar`
+-- leaves room after the number for a short speed bar.
 local COLUMNS = {
-    { key = "name", title = "Item", width = 154, align = "LEFT" },
-    { key = "price", title = "Price", width = 56, align = "RIGHT" },
-    { key = "now", title = "Now", width = 56, align = "RIGHT" },
-    { key = "offNow", title = "Off", width = 34, align = "RIGHT" },
-    { key = "average", title = "5-day", width = 56, align = "RIGHT" },
-    { key = "offAvg", title = "Off", width = 34, align = "RIGHT" },
-    { key = "quick", title = "Quick", width = 56, align = "RIGHT" },
-    { key = "hold", title = "Hold", width = 56, align = "RIGHT" },
-    { key = "sold", title = "Sells/day", width = 58, align = "RIGHT" },
+    { key = "name", title = "Item", width = 162, align = "LEFT" },
+    { key = "price", title = "Price", width = 58, align = "RIGHT", money = true },
+    { key = "now", title = "Now", width = 58, align = "RIGHT", money = true },
+    { key = "average", title = "5-day", width = 58, align = "RIGHT", money = true },
+    { key = "off", title = "Off", width = 44, align = "CENTER", pill = true },
+    { key = "quick", title = "Quick", width = 58, align = "RIGHT" },
+    { key = "hold", title = "Hold", width = 58, align = "RIGHT" },
+    { key = "sold", title = "Sells/day", width = 72, align = "RIGHT", bar = true },
 }
 UI.Columns = COLUMNS
 
@@ -34,39 +45,39 @@ local LAYOUTS = {
     deals = COLUMNS,
     sell = {
         { key = "name", title = "Item", width = 200, align = "LEFT" },
-        { key = "price", title = "Post at", width = 64, align = "RIGHT" },
-        { key = "lowest", title = "Lowest", width = 64, align = "RIGHT" },
-        { key = "average", title = "5-day", width = 64, align = "RIGHT" },
-        { key = "total", title = "Total", width = 70, align = "RIGHT" },
-        { key = "sold", title = "Sells/day", width = 58, align = "RIGHT" },
+        { key = "price", title = "Post at", width = 64, align = "RIGHT", money = true },
+        { key = "lowest", title = "Lowest", width = 64, align = "RIGHT", money = true },
+        { key = "average", title = "5-day", width = 64, align = "RIGHT", money = true },
+        { key = "total", title = "Total", width = 70, align = "RIGHT", money = true },
+        { key = "sold", title = "Sells/day", width = 72, align = "RIGHT", bar = true },
     },
     craft = {
-        { key = "name", title = "Item", width = 200, align = "LEFT" },
-        { key = "cost", title = "Materials", width = 70, align = "RIGHT" },
-        { key = "income", title = "Sells for", width = 70, align = "RIGHT" },
+        { key = "name", title = "Item", width = 210, align = "LEFT" },
+        { key = "cost", title = "Materials", width = 70, align = "RIGHT", money = true },
+        { key = "income", title = "Sells for", width = 70, align = "RIGHT", money = true },
         { key = "profit", title = "Profit", width = 64, align = "RIGHT" },
-        { key = "sold", title = "Sells/day", width = 58, align = "RIGHT" },
+        { key = "sold", title = "Sells/day", width = 72, align = "RIGHT", bar = true },
         { key = "profession", title = "Profession", width = 90, align = "LEFT" },
     },
     auctions = {
-        { key = "name", title = "Item", width = 200, align = "LEFT" },
-        { key = "price", title = "Your price", width = 70, align = "RIGHT" },
-        { key = "lowest", title = "Lowest", width = 64, align = "RIGHT" },
-        { key = "average", title = "5-day", width = 64, align = "RIGHT" },
-        { key = "status", title = "Status", width = 140, align = "LEFT" },
+        { key = "name", title = "Item", width = 220, align = "LEFT" },
+        { key = "price", title = "Your price", width = 70, align = "RIGHT", money = true },
+        { key = "lowest", title = "Lowest", width = 64, align = "RIGHT", money = true },
+        { key = "average", title = "5-day", width = 64, align = "RIGHT", money = true },
+        { key = "status", title = "Status", width = 160, align = "LEFT" },
     },
     shop = {
-        { key = "name", title = "Item", width = 210, align = "LEFT" },
+        { key = "name", title = "Item", width = 230, align = "LEFT" },
         { key = "want", title = "Want", width = 40, align = "RIGHT" },
-        { key = "target", title = "Your max", width = 64, align = "RIGHT" },
-        { key = "price", title = "Lowest", width = 64, align = "RIGHT" },
-        { key = "average", title = "5-day", width = 64, align = "RIGHT" },
+        { key = "target", title = "Your max", width = 64, align = "RIGHT", money = true },
+        { key = "price", title = "Lowest", width = 64, align = "RIGHT", money = true },
+        { key = "average", title = "5-day", width = 64, align = "RIGHT", money = true },
         { key = "listed", title = "Listed", width = 50, align = "RIGHT" },
     },
     profit = {
-        { key = "name", title = "Item", width = 220, align = "LEFT" },
-        { key = "cost", title = "Bought", width = 70, align = "RIGHT" },
-        { key = "net", title = "Sold for", width = 70, align = "RIGHT" },
+        { key = "name", title = "Item", width = 240, align = "LEFT" },
+        { key = "cost", title = "Bought", width = 70, align = "RIGHT", money = true },
+        { key = "net", title = "Sold for", width = 70, align = "RIGHT", money = true },
         { key = "profit", title = "Profit", width = 70, align = "RIGHT" },
         { key = "when", title = "When", width = 100, align = "LEFT" },
     },
@@ -79,7 +90,8 @@ local QUALITY = {
     [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd", [4] = "a335ee", [5] = "ff8000",
 }
 
-local window, statusText, scanButton, refreshButton, scrollBar, shopBar, sellModeBar
+local window, statusText, statusDot, scanLine, scanButton, scrollBar, shopBar, sellModeBar
+local purseText, dealHint, tabHint, autoLabel, autoSwitch
 local modeButtons, headers = {}, {}
 local mode = "deals" -- "deals" lists scan results, "sell" the bags, "craft" crafting flips
 local rows = {}
@@ -92,7 +104,7 @@ local ahTab             -- the Magpie tab on the auction house window
 local function visibleRows()
     local height = docked and window and window.GetHeight and window:GetHeight()
     if type(height) ~= "number" or height <= 0 then return ROWS end
-    return math.max(1, math.min(MAX_ROWS, math.floor((height - 110) / ROW_HEIGHT)))
+    return math.max(1, math.min(MAX_ROWS, math.floor((height - CHROME) / ROW_HEIGHT)))
 end
 
 local function percent(share)
@@ -157,6 +169,20 @@ local function money(copper)
     return "|cff40e040" .. ns.ShortMoney(copper) .. "|r"
 end
 
+-- How far under the going price a deal is, as a share: against the other
+-- listings for Quick, against the 5-day average for Hold, and the smaller
+-- of the two for Both. This is the one Off column.
+function UI.OffShare(deal)
+    local offAvg = deal.offAvg
+    if offAvg == nil then offAvg = deal.discount end
+    if deal.kind ~= "market" then return offAvg end
+    local sellMode = ns.settings and ns.settings.sellMode or "both"
+    if sellMode == "quick" then return deal.offNow or offAvg end
+    if sellMode == "hold" or not deal.offNow then return offAvg end
+    if not offAvg then return deal.offNow end
+    return math.min(deal.offNow, offAvg)
+end
+
 -- The text for each column of a deal's row, keyed like COLUMNS.
 function UI.Cells(deal)
     local name = itemName(deal.itemID)
@@ -168,11 +194,11 @@ function UI.Cells(deal)
     if QUALITY[quality] then name = ("|cff%s%s|r"):format(QUALITY[quality], name) end
     if deal.quantity and deal.quantity > 1 then name = name .. (" x%d"):format(deal.quantity) end
     if deal.kind == "vendor" then
-        name = name .. " (vendor it)"
+        name = name .. " |cff8a95a6(vendor it)|r"
     elseif deal.kind == "watch" then
-        name = name .. " (watched)"
+        name = name .. " |cff5cd9e8(watched)|r"
     elseif deal.variants and deal.variants > 1 then
-        name = name .. " (check stats)"
+        name = name .. " |cffa7b0ff(check stats)|r"
     end
     if deal.kind == "market" and ns.Risk then name = name .. ns.Risk.Tag(ns.Risk.Flags(deal.itemID, deal)) end
     if deal.stage == "failed" and deal.note then
@@ -202,6 +228,7 @@ function UI.Cells(deal)
         offNow = deal.offNow and ("%d%%"):format(percent(deal.offNow)) or "",
         average = ns.ShortMoney(average),
         offAvg = ("%d%%"):format(percent(offAvg)),
+        off = ("%d%%"):format(percent(UI.OffShare(deal) or 0)),
         quick = quick and money(quick) or "-",
         hold = hold and money(hold) or "-",
         sold = deal.kind == "vendor" and "" or soldText(deal.sold),
@@ -349,6 +376,7 @@ local function sortValue(deal, key)
     if key == "name" then return itemName(deal.itemID):lower() end
     if key == "price" then return deal.unitPrice end
     if key == "average" then return deal.average or deal.usual or deal.reference or -1 end
+    if key == "off" then return UI.OffShare(deal) or -1 end
     return deal[key] or -1
 end
 
@@ -498,7 +526,7 @@ function UI.StatusLine()
     elseif mode == "craft" then
         if #ns.Crafting.Professions() == 0 then return "No recipe list yet. Update the addon." end
         if ns.Crafting.TrackedCount() == 0 then
-            return "Pick your professions in the settings menu (minimap button)."
+            return "Pick your professions under Settings, on the Crafting page."
         end
         return ("%d recipes worth crafting from auction house materials. Prices %s old."):format(
             #(UI.crafts or {}), ns.Data.AgeText())
@@ -573,6 +601,11 @@ local function showTooltip(row)
             GameTooltip:AddLine(("Now comes from the price file, %s old, and the listings have changed since. Press Check for the live price."):format(
                 ns.Data.AgeText()), 0.6, 0.6, 0.6, true)
         end
+        if mode == "deals" and row.deal.kind == "market" and row.deal.offNow then
+            local offAvg = row.deal.offAvg or row.deal.discount
+            GameTooltip:AddLine(("%d%% under the other listings, %d%% under the 5-day average."):format(
+                percent(row.deal.offNow), percent(offAvg or 0)), 0.6, 0.6, 0.6, true)
+        end
         if mode == "deals" and row.deal.rivals then
             GameTooltip:AddLine(("Others are listed at %s. Quick assumes selling just under that; Hold waits for the 5-day average of %s."):format(
                 ns.FormatMoney(row.deal.rivals), ns.FormatMoney(row.deal.usual or row.deal.reference)), 1, 0.69, 0.25, true)
@@ -641,17 +674,120 @@ function UI.SetSellMode(key)
     return true
 end
 
+-- The tabs along the top, in order, with the width each starts at.
+local TAB_LIST = {
+    { "deals", "Deals", 70 }, { "shop", "Shop", 62 }, { "sell", "Sell", 56 },
+    { "auctions", "Auctions", 86 }, { "craft", "Craft", 62 }, { "profit", "Profit", 64 },
+}
+
+-- One line under the tabs saying what the open tab's button does.
+local TAB_HINTS = {
+    sell = "Sell hands one stack to the game's Sell page with the price filled in. You press Post there.",
+    auctions = "Cancel sends an auction back to your mailbox. Auctions on other characters are listed too.",
+    craft = "Shop materials puts a recipe's materials on your Shop list.",
+    profit = "Real profit from the flips you bought and sold, after the auction house's cut.",
+}
+
+-- The colour of the frame round an item's icon, by quality.
+local QUALITY_FRAME = {
+    [0] = { 0.42, 0.42, 0.42 }, [1] = { 0.62, 0.65, 0.70 }, [2] = { 0.12, 1.00, 0.00 },
+    [3] = { 0.00, 0.44, 0.87 }, [4] = { 0.64, 0.21, 0.93 }, [5] = { 1.00, 0.50, 0.00 },
+}
+
+local function itemQuality(itemID)
+    if C_Item and C_Item.GetItemQualityByID then
+        local ok, found = pcall(C_Item.GetItemQualityByID, itemID)
+        if ok then return found end
+    end
+    return nil
+end
+
+-- How full the speed bar beside Sells/day is, from 0 to 1. The scale is
+-- stretched at the slow end so 1 a day and 10 a day look different.
+function UI.SpeedShare(sold)
+    sold = tonumber(sold)
+    if not sold or sold <= 0 then return 0 end
+    return math.min(1, math.log(1 + sold) / math.log(501))
+end
+
+-- The count shown beside each tab's name: { text, tone }. Deals found by
+-- the last scan, things in the bags worth posting, and the player's
+-- auctions, in red when any is undercut.
+function UI.TabCounts()
+    local counts = {}
+    if ns.Scanner.ScannedAt() and #ns.Scanner.Deals() > 0 then
+        counts.deals = { tostring(#ns.Scanner.Deals()) }
+    end
+    local ok, list = pcall(ns.Sell.List)
+    if ok and type(list) == "table" and #list > 0 then counts.sell = { tostring(#list) } end
+    local found, total, undercut = pcall(ns.Auctions.Counts)
+    if found and type(total) == "number" then
+        if (undercut or 0) > 0 then
+            counts.auctions = { undercut .. " undercut", "bad" }
+        elseif total > 0 then
+            counts.auctions = { tostring(total) }
+        end
+    end
+    return counts
+end
+
+-- How a row's button is drawn: teal for the step that buys, gold for the
+-- one that confirms, red for cancelling an undercut auction.
+function UI.ButtonStyle(entry, tab)
+    tab = tab or mode
+    if tab == "auctions" then return entry.undercut and "danger" or "normal" end
+    if tab == "craft" then return "normal" end
+    if entry.stage == "confirm" then return "gold" end
+    if entry.stage == "ready" then return "primary" end
+    return "normal"
+end
+
 local function build()
     local Skin = ns.Skin
-    window = Skin.Window(WIDTH, 110 + ROWS * ROW_HEIGHT, "Magpie", savePosition)
+    window = Skin.Window(WIDTH, HEIGHT, "Magpie", savePosition)
     restorePosition()
     window:SetFrameStrata("HIGH")
     window:EnableMouseWheel(true)
     window:SetScript("OnMouseWheel", function(_, delta) UI.ScrollTo(offset - delta) end)
 
-    scanButton = Skin.Button(window, 70)
+    -- In the title: the settings menu, and the gold the player has.
+    local settingsButton = Skin.Button(window, 64, 20)
+    settingsButton:SetPoint("RIGHT", window.close, "LEFT", -4, 0)
+    settingsButton:SetText("Settings")
+    settingsButton:SetStyle("quiet")
+    settingsButton:SetScript("OnClick", function()
+        if ns.Settings and ns.Settings.Toggle then ns.Settings.Toggle() end
+    end)
+    purseText = Skin.Text(window, 12, "muted")
+    purseText:SetPoint("RIGHT", settingsButton, "LEFT", -10, 0)
+
+    -- The tab strip.
+    local top = -(Skin.TITLE + 2)
+    local strip = Skin.Fill(window, "strip", "BORDER")
+    strip:SetPoint("TOPLEFT", window, "TOPLEFT", 1, top)
+    strip:SetPoint("TOPRIGHT", window, "TOPRIGHT", -1, top)
+    strip:SetHeight(TABS)
+    Skin.Rule(window, top - TABS)
+    local previous
+    for _, tab in ipairs(TAB_LIST) do
+        local button = Skin.Tab(window, tab[2], tab[3], TABS)
+        if previous then
+            button:SetPoint("LEFT", previous, "RIGHT", 2, 0)
+        else
+            button:SetPoint("TOPLEFT", window, "TOPLEFT", 8, top)
+        end
+        button:SetScript("OnClick", function() UI.SetMode(tab[1]) end)
+        modeButtons[tab[1]] = button
+        previous = button
+    end
+
+    -- The open tab's controls sit in one band under the tabs.
+    local band = top - TABS
+    local middle = band - TOOLBAR / 2
+
+    scanButton = Skin.Button(window, 80, 26)
     scanButton:SetPrimary(true)
-    scanButton:SetPoint("TOPLEFT", window, "TOPLEFT", 12, -32)
+    scanButton:SetPoint("LEFT", window, "TOPLEFT", 12, middle)
     scanButton:SetText("Scan")
     local function startScan()
         ns.Buy.Reset()
@@ -672,21 +808,13 @@ local function build()
         UI.AutoScan()
     end)
 
-    -- On the Deals tab: scan again for a fresh list of deals.
-    refreshButton = Skin.Button(window, 80)
-    refreshButton:SetPoint("TOPRIGHT", window, "TOPRIGHT", -12, -32)
-    refreshButton:SetText("Refresh")
-    refreshButton:SetScript("OnClick", startScan)
-    UI.refreshButton = refreshButton
-
     -- On the Deals tab: which way the player sells, which decides what
     -- counts as a deal and the profit shown.
     -- Game-style tick boxes, so they read as a choice rather than actions;
     -- only one is ticked at a time.
     sellModeBar = {}
-    local right = refreshButton
-    for i = #UI.SELL_MODES, 1, -1 do
-        local choice = UI.SELL_MODES[i]
+    local left, gap = scanButton, 14
+    for _, choice in ipairs(UI.SELL_MODES) do
         local box = CreateFrame("CheckButton", nil, window)
         box:SetSize(22, 22)
         box:SetNormalTexture("Interface\\Buttons\\UI-CheckBox-Up")
@@ -698,7 +826,7 @@ local function build()
         text:SetText(choice.label)
         -- The word is part of the box: clicking it ticks the box too.
         if box.SetHitRectInsets then box:SetHitRectInsets(0, -(choice.width - 22), 0, 0) end
-        box:SetPoint("RIGHT", right, "LEFT", -(choice.width - 22) - (right == refreshButton and 8 or 2), 0)
+        box:SetPoint("LEFT", left, "RIGHT", gap, 0)
         box:SetScript("OnClick", function()
             UI.SetSellMode(choice.key)
             UI.Refresh() -- a click on the ticked one leaves it ticked
@@ -713,38 +841,45 @@ local function build()
         box:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
         box.choice = choice.key
         sellModeBar[choice.key] = box
-        right = box
+        left, gap = box, choice.width - 22 + 2
     end
 
-    local previous = scanButton
-    for _, tab in ipairs({ { "deals", "Deals" }, { "shop", "Shop" }, { "sell", "Sell" },
-        { "auctions", "Auctions" }, { "craft", "Craft" }, { "profit", "Profit" } }) do
-        local button = Skin.Button(window, 66)
-        button:SetPoint("LEFT", previous, "RIGHT", 4, 0)
-        button:SetText(tab[2])
-        button:SetScript("OnClick", function() UI.SetMode(tab[1]) end)
-        modeButtons[tab[1]] = button
-        previous = button
-    end
+    -- On the Deals tab, at the right: the auto-scan setting as a switch.
+    autoSwitch = Skin.Switch(window, function()
+        if ns.Settings and ns.Settings.Flip then
+            ns.Settings.Flip("autoScan")
+        else
+            ns.settings.autoScan = not ns.settings.autoScan
+        end
+        UI.Refresh()
+    end)
+    autoSwitch:SetPoint("RIGHT", window, "TOPRIGHT", -14, middle)
+    autoLabel = Skin.Text(window, 12, "muted")
+    autoLabel:SetPoint("RIGHT", autoSwitch, "LEFT", -7, 0)
+    autoLabel:SetText("Auto-scan")
 
-    statusText = Skin.Text(window, 12, "muted")
-    statusText:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 12, 8)
-    statusText:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT", -12, 8)
-    statusText:SetJustifyH("LEFT")
-    if statusText.SetWordWrap then statusText:SetWordWrap(false) end
+    -- What the ticked sell mode means, between the tick boxes and the switch.
+    dealHint = Skin.Text(window, 11, "muted")
+    dealHint:SetPoint("LEFT", left, "RIGHT", gap + 10, 0)
+    dealHint:SetPoint("RIGHT", autoLabel, "LEFT", -12, 0)
+    dealHint:SetJustifyH("LEFT")
+    if dealHint.SetWordWrap then dealHint:SetWordWrap(false) end
 
-    -- The Shop tab's search box, list button and back button sit where
-    -- the column headings are on the Deals tab.
+    -- On the other tabs: one line on what the tab's button does.
+    tabHint = Skin.Text(window, 11, "muted")
+    tabHint:SetPoint("LEFT", window, "TOPLEFT", 14, middle)
+    tabHint:SetPoint("RIGHT", window, "TOPRIGHT", -14, middle)
+    tabHint:SetJustifyH("LEFT")
+    if tabHint.SetWordWrap then tabHint:SetWordWrap(false) end
+
+    -- The Shop tab's search box, search button and list button.
     local box = CreateFrame("EditBox", nil, window)
-    box:SetSize(200, ROW_HEIGHT - 4)
-    box:SetPoint("TOPLEFT", window, "TOPLEFT", 14, -56)
+    box:SetSize(220, 24)
+    box:SetPoint("LEFT", window, "TOPLEFT", 14, middle)
     box:SetAutoFocus(false)
     pcall(box.SetFontObject, box, "GameFontHighlightSmall")
-    if box.SetTextInsets then box:SetTextInsets(4, 4, 0, 0) end
-    local boxFill = box:CreateTexture(nil, "BACKGROUND")
-    boxFill:SetAllPoints()
-    boxFill:SetColorTexture(0.04, 0.05, 0.06, 1)
-    Skin.Border(box)
+    if box.SetTextInsets then box:SetTextInsets(6, 6, 0, 0) end
+    Skin.Box(box)
     local function search()
         local ok, problem = ns.Shop.Search(box:GetText())
         if not ok then ns.Print(problem .. ".") end
@@ -752,11 +887,11 @@ local function build()
     end
     box:SetScript("OnEnterPressed", search)
     box:SetScript("OnEscapePressed", function() box:ClearFocus() end)
-    local find = Skin.Button(window, 60, ROW_HEIGHT - 4)
+    local find = Skin.Button(window, 70, 24)
     find:SetPoint("LEFT", box, "RIGHT", 6, 0)
     find:SetText("Search")
     find:SetScript("OnClick", search)
-    local listButton = Skin.Button(window, 200, ROW_HEIGHT - 4)
+    local listButton = Skin.Button(window, 220, 24)
     listButton:SetPoint("LEFT", find, "RIGHT", 6, 0)
     listButton:SetScript("OnClick", function()
         -- From search results it goes back to the list; from the list, on to the next one.
@@ -764,16 +899,25 @@ local function build()
     end)
     shopBar = { box = box, find = find, list = listButton }
 
-    -- Column headings, one set per tab. Clicking a Deals heading sorts by it.
+    -- Column headings, one set per tab, on a darker band. Clicking a Deals
+    -- heading sorts by it.
+    local heads = band - TOOLBAR
+    local headBand = Skin.Fill(window, "sunk", "BORDER")
+    headBand:SetPoint("TOPLEFT", window, "TOPLEFT", 1, heads)
+    headBand:SetPoint("TOPRIGHT", window, "TOPRIGHT", -1, heads)
+    headBand:SetHeight(HEAD)
+    Skin.Rule(window, heads)
+    Skin.Rule(window, heads - HEAD)
     for name, layout in pairs(LAYOUTS) do
         headers[name] = {}
         local x = 12 + ROW_HEIGHT + 2
         for _, column in ipairs(layout) do
             local header = CreateFrame("Button", nil, window)
-            header:SetSize(column.width, ROW_HEIGHT - 4)
-            header:SetPoint("TOPLEFT", window, "TOPLEFT", x, -54)
-            header.label = Skin.Text(header, 11, "muted")
+            header:SetSize(column.width, HEAD)
+            header:SetPoint("TOPLEFT", window, "TOPLEFT", x, heads)
+            header.label = Skin.Text(header, 10, "faint")
             header.label:SetAllPoints()
+            -- A heading over a speed bar lines up with the number, not the bar.
             header.label:SetJustifyH(column.align)
             header.label:SetText(column.title)
             if name == "deals" then
@@ -797,21 +941,45 @@ local function build()
         end
     end
 
+    -- The status bar along the bottom: a dot, and one line on what is going on.
+    local footBand = Skin.Fill(window, "sunk", "BORDER")
+    footBand:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 1, 1)
+    footBand:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT", -1, 1)
+    footBand:SetHeight(FOOT)
+    local footLine = Skin.Fill(window, "line", "ARTWORK")
+    footLine:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 1, FOOT + 1)
+    footLine:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT", -1, FOOT + 1)
+    footLine:SetHeight(1)
+    -- Teal along the top of the status bar for as long as a scan runs.
+    scanLine = Skin.Fill(window, "accent", "OVERLAY")
+    scanLine:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 1, FOOT + 1)
+    scanLine:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT", -1, FOOT + 1)
+    scanLine:SetHeight(2)
+    scanLine:Hide()
+    statusDot = Skin.Fill(window, "good", "ARTWORK")
+    statusDot:SetSize(7, 7)
+    statusDot:SetPoint("LEFT", window, "BOTTOMLEFT", 13, 1 + FOOT / 2)
+    statusText = Skin.Text(window, 12, "muted")
+    statusText:SetPoint("LEFT", window, "BOTTOMLEFT", 28, 1 + FOOT / 2)
+    statusText:SetPoint("RIGHT", window, "BOTTOMRIGHT", -12, 1 + FOOT / 2)
+    statusText:SetJustifyH("LEFT")
+    if statusText.SetWordWrap then statusText:SetWordWrap(false) end
+
     -- The scroll bar beside the rows. Dragging it or turning the mouse
     -- wheel moves the list.
     scrollBar = CreateFrame("Slider", nil, window)
     scrollBar:SetOrientation("VERTICAL")
     scrollBar:SetWidth(SCROLL_WIDTH)
-    scrollBar:SetPoint("TOPRIGHT", window, "TOPRIGHT", -12, -56 - ROW_HEIGHT)
+    scrollBar:SetPoint("TOPRIGHT", window, "TOPRIGHT", -8, -TOP - 2)
     scrollBar:SetMinMaxValues(0, 0)
     scrollBar:SetValueStep(1)
     if scrollBar.SetObeyStepOnDrag then scrollBar:SetObeyStepOnDrag(true) end
     local track = scrollBar:CreateTexture(nil, "BACKGROUND")
     track:SetAllPoints()
-    track:SetColorTexture(0.12, 0.14, 0.17, 1)
+    track:SetColorTexture(0.10, 0.125, 0.16, 1)
     local thumb = scrollBar:CreateTexture(nil, "OVERLAY")
-    thumb:SetColorTexture(0.18, 0.72, 0.80, 1)
-    thumb:SetSize(SCROLL_WIDTH - 6, 36)
+    thumb:SetColorTexture(0.26, 0.31, 0.38, 1)
+    thumb:SetSize(SCROLL_WIDTH, 40)
     scrollBar:SetThumbTexture(thumb)
     scrollBar:SetScript("OnValueChanged", function(_, value)
         local wanted = math.floor((tonumber(value) or 0) + 0.5)
@@ -820,24 +988,41 @@ local function build()
 
     for index = 1, MAX_ROWS do
         local row = CreateFrame("Frame", nil, window)
+        local y = -TOP - (index - 1) * ROW_HEIGHT
         row:SetSize(WIDTH - 24 - SCROLL_WIDTH - 6, ROW_HEIGHT)
-        row:SetPoint("TOPLEFT", window, "TOPLEFT", 12, -56 - index * ROW_HEIGHT)
+        -- Fixed to both sides, so the button stays at the right edge when
+        -- the window sits in a wider auction house.
+        row:SetPoint("TOPLEFT", window, "TOPLEFT", 12, y)
+        row:SetPoint("TOPRIGHT", window, "TOPRIGHT", -(12 + SCROLL_WIDTH + 6), y)
         if index % 2 == 0 then
             local stripe = row:CreateTexture(nil, "BACKGROUND")
             stripe:SetAllPoints()
-            stripe:SetColorTexture(1, 1, 1, 0.03)
+            stripe:SetColorTexture(1, 1, 1, 0.025)
         end
+        -- The row under the mouse: a faint teal wash and a teal bar at its left.
+        row.glow = Skin.Fill(row, "accent", "BACKGROUND", 0.09)
+        row.glow:SetAllPoints()
+        row.glow:Hide()
+        row.edge = Skin.Fill(row, "accent", "BORDER")
+        row.edge:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
+        row.edge:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0)
+        row.edge:SetWidth(2)
+        row.edge:Hide()
+        -- The item's icon, in a frame of its quality colour.
+        row.frame = row:CreateTexture(nil, "BORDER")
+        row.frame:SetSize(ROW_HEIGHT - 4, ROW_HEIGHT - 4)
+        row.frame:SetPoint("LEFT", row, "LEFT", 4, 0)
         row.icon = row:CreateTexture(nil, "ARTWORK")
-        row.icon:SetSize(ROW_HEIGHT - 4, ROW_HEIGHT - 4)
-        row.icon:SetPoint("LEFT", row, "LEFT", 0, 0)
+        row.icon:SetSize(ROW_HEIGHT - 6, ROW_HEIGHT - 6)
+        row.icon:SetPoint("CENTER", row.frame, "CENTER", 0, 0)
         if row.icon.SetTexCoord then row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
-        row.button = Skin.Button(row, BUTTON_WIDTH, ROW_HEIGHT - 4)
+        row.button = Skin.Button(row, BUTTON_WIDTH, ROW_HEIGHT - 6)
         row.button:SetPoint("RIGHT", row, "RIGHT", 0, 0)
         -- On the Sell tab: fewer or more of the stack. Shift moves five at a time.
-        row.more = Skin.Button(row, 18, ROW_HEIGHT - 4)
+        row.more = Skin.Button(row, 18, ROW_HEIGHT - 6)
         row.more:SetPoint("RIGHT", row.button, "LEFT", -4, 0)
         row.more:SetText("+")
-        row.less = Skin.Button(row, 18, ROW_HEIGHT - 4)
+        row.less = Skin.Button(row, 18, ROW_HEIGHT - 6)
         row.less:SetPoint("RIGHT", row.more, "LEFT", -2, 0)
         row.less:SetText("-")
         local function amount(direction)
@@ -851,16 +1036,37 @@ local function build()
         row.state = Skin.Text(row, 11, "muted")
         row.state:SetPoint("RIGHT", row, "RIGHT", -4, 0)
         -- One set of cells per tab; only the current tab's are filled in.
-        row.tabCells = {}
+        row.tabCells, row.pills, row.bars = {}, {}, {}
         for name, layout in pairs(LAYOUTS) do
             row.tabCells[name] = {}
             for _, column in ipairs(layout) do
                 local cell = Skin.Text(row, 12)
                 cell:SetPoint("LEFT", row, "LEFT", column.x - 12, 0)
-                cell:SetWidth(column.width)
+                -- A cell with a speed bar keeps the last 32 pixels for the bar.
+                cell:SetWidth(column.bar and column.width - 32 or column.width)
                 cell:SetJustifyH(column.align)
                 if cell.SetWordWrap then cell:SetWordWrap(false) end
                 row.tabCells[name][column.key] = cell
+                if column.pill then
+                    local pill = row:CreateTexture(nil, "BORDER")
+                    pill:SetSize(column.width - 4, ROW_HEIGHT - 10)
+                    pill:SetPoint("LEFT", row, "LEFT", column.x - 12 + 2, 0)
+                    pill:Hide()
+                    row.pills[name] = pill
+                end
+                if column.bar then
+                    local track = row:CreateTexture(nil, "BORDER")
+                    track:SetColorTexture(0.133, 0.165, 0.208, 1)
+                    track:SetSize(26, 4)
+                    track:SetPoint("LEFT", row, "LEFT", column.x - 12 + column.width - 26, 0)
+                    local fill = row:CreateTexture(nil, "ARTWORK")
+                    Skin.Paint(fill, Skin.colors.accent)
+                    fill:SetHeight(4)
+                    fill:SetPoint("LEFT", track, "LEFT", 0, 0)
+                    track:Hide()
+                    fill:Hide()
+                    row.bars[name] = { track = track, fill = fill }
+                end
             end
         end
         row.cells = row.tabCells.deals
@@ -886,13 +1092,24 @@ local function build()
                 ns.Shop.RightClick(row.deal)
             end
         end)
-        row:SetScript("OnEnter", function() showTooltip(row) end)
+        row:SetScript("OnEnter", function()
+            row.glow:Show()
+            row.edge:Show()
+            showTooltip(row)
+        end)
         row:SetScript("OnLeave", function()
+            row.glow:Hide()
+            row.edge:Hide()
             if GameTooltip then GameTooltip:Hide() end
             if ns.Graph then ns.Graph.Hide() end
         end)
         rows[index] = row
     end
+end
+
+local function showIf(part, on)
+    if not part then return end
+    if on then part:Show() else part:Hide() end
 end
 
 local function drawHeaders()
@@ -903,13 +1120,13 @@ local function drawHeaders()
                 if name == mode then
                     local mark = ""
                     if name == "deals" then mark = UI.SortMark(column.key) end
-                    header.label:SetText(column.title .. mark)
+                    header.label:SetText(column.title:upper() .. mark)
                     -- The heading sorted by stands out in the accent colour.
                     if header.label.SetTextColor then
                         if name == "deals" and sortKey == column.key then
-                            header.label:SetTextColor(0.18, 0.72, 0.8)
+                            header.label:SetTextColor(0.36, 0.85, 0.91)
                         else
-                            header.label:SetTextColor(0.55, 0.6, 0.67)
+                            header.label:SetTextColor(0.42, 0.47, 0.54)
                         end
                     end
                     header:Show()
@@ -920,25 +1137,37 @@ local function drawHeaders()
         end
     end
     if shopBar then
-        for _, part in pairs(shopBar) do
-            if mode == "shop" then part:Show() else part:Hide() end
-        end
+        for _, part in pairs(shopBar) do showIf(part, mode == "shop") end
         shopBar.list:SetText(ns.Shop.View() == "search" and ("Back to list: " .. ns.Shop.Active())
             or ("List: " .. ns.Shop.Active() .. " (next)"))
     end
+    local counts = UI.TabCounts()
     for name, button in pairs(modeButtons) do
         button:SetActive(name == mode)
+        local count = counts[name]
+        button:SetCount(count and count[1] or nil, count and count[2] or nil)
     end
+    local sellMode = ns.settings.sellMode or "both"
     if sellModeBar then
-        local current = ns.settings.sellMode or "both"
         for key, button in pairs(sellModeBar) do
-            if mode == "deals" then button:Show() else button:Hide() end
-            button:SetChecked(key == current)
-            button.checked = key == current
+            showIf(button, mode == "deals")
+            button:SetChecked(key == sellMode)
+            button.checked = key == sellMode
         end
     end
-    if refreshButton then
-        if mode == "deals" and not ns.Scanner.IsScanning() then refreshButton:Show() else refreshButton:Hide() end
+    showIf(scanButton, mode == "deals")
+    showIf(autoLabel, mode == "deals")
+    showIf(autoSwitch, mode == "deals")
+    if autoSwitch then autoSwitch:SetOn(ns.settings.autoScan) end
+    if dealHint then
+        for _, choice in ipairs(UI.SELL_MODES) do
+            if choice.key == sellMode then dealHint:SetText(choice.help) end
+        end
+        showIf(dealHint, mode == "deals")
+    end
+    if tabHint then
+        tabHint:SetText(TAB_HINTS[mode] or "")
+        showIf(tabHint, TAB_HINTS[mode] ~= nil)
     end
 end
 
@@ -952,24 +1181,41 @@ end
 
 function UI.Offset() return offset end
 
+-- The status bar's dot: teal while a scan runs, amber when the price file
+-- needs updating or an auction is undercut, green otherwise.
+function UI.StatusTone()
+    if mode == "deals" then
+        if ns.Scanner.IsScanning() then return "accent" end
+        if ns.Data.Count() == 0 or ns.Data.IsStale() then return "warn" end
+    elseif mode == "auctions" then
+        local ok, _, undercut = pcall(ns.Auctions.Counts)
+        if ok and (undercut or 0) > 0 then return "warn" end
+    end
+    return "good"
+end
+
 function UI.Refresh()
     if not window or not window:IsShown() then return end
-    local status = UI.StatusLine()
-    if mode == "deals" and ns.settings and ns.settings.autoScan then
-        status = status .. "  Auto-scan is on."
+    local Skin = ns.Skin
+    statusText:SetText(UI.StatusLine())
+    Skin.Paint(statusDot, Skin.colors[UI.StatusTone()])
+    showIf(scanLine, ns.Scanner.IsScanning())
+    if purseText and GetMoney then
+        local ok, copper = pcall(GetMoney)
+        purseText:SetText(ok and type(copper) == "number" and Skin.Coins(ns.ShortMoney(copper)) or "")
     end
-    statusText:SetText(status)
     drawHeaders()
     local entries, rowText, buttonLabel = current()
     local shown = visibleRows()
     local last = math.max(0, #entries - shown)
     offset = math.max(0, math.min(offset, last))
     if scrollBar then
-        scrollBar:SetHeight(shown * ROW_HEIGHT)
+        scrollBar:SetHeight(shown * ROW_HEIGHT - 4)
         scrollBar:SetMinMaxValues(0, last)
         scrollBar:SetValue(offset)
         if last > 0 then scrollBar:Show() else scrollBar:Hide() end
     end
+    local layout = LAYOUTS[mode]
     for index, row in ipairs(rows) do
         local entry = index <= shown and entries[index + offset] or nil
         row.deal = entry
@@ -980,9 +1226,48 @@ function UI.Refresh()
                 if ok then icon = found end
             end
             row.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+            local tint = QUALITY_FRAME[itemQuality(entry.itemID)] or QUALITY_FRAME[1]
+            row.frame:SetColorTexture(tint[1], tint[2], tint[3], 1)
             local cells = mode == "deals" and UI.Cells(entry) or UI.TabCells[mode](entry)
             for name, set in pairs(row.tabCells) do
-                for key, cell in pairs(set) do cell:SetText(name == mode and (cells[key] or "") or "") end
+                for key, cell in pairs(set) do cell:SetText("") end
+            end
+            for _, column in ipairs(layout) do
+                local text = cells[column.key] or ""
+                if column.money then text = Skin.Coins(text) end
+                row.tabCells[mode][column.key]:SetText(text)
+            end
+            -- The block behind Off: brighter green for a deeper discount.
+            for name, pill in pairs(row.pills) do
+                if name == mode and mode == "deals" then
+                    local share = UI.OffShare(entry) or 0
+                    if share >= 0.4 then
+                        Skin.Paint(pill, Skin.colors.good, 0.28)
+                    elseif share >= 0.25 then
+                        Skin.Paint(pill, Skin.colors.good, 0.15)
+                    else
+                        Skin.Paint(pill, Skin.colors.muted, 0.15)
+                    end
+                    pill:Show()
+                else
+                    pill:Hide()
+                end
+            end
+            -- The speed bar beside Sells/day.
+            for name, bar in pairs(row.bars) do
+                local share = name == mode and UI.SpeedShare(entry.kind ~= "vendor" and entry.sold) or 0
+                if name == mode and entry.sold and entry.kind ~= "vendor" then
+                    bar.track:Show()
+                    if share > 0 then
+                        bar.fill:SetWidth(math.max(1, math.floor(26 * share + 0.5)))
+                        bar.fill:Show()
+                    else
+                        bar.fill:Hide()
+                    end
+                else
+                    bar.track:Hide()
+                    bar.fill:Hide()
+                end
             end
             row.state:SetText(mode == "deals" and UI.StageText(entry) or tabStage(entry))
             local stack = mode == "sell" and entry.quantity > 1
@@ -997,8 +1282,7 @@ function UI.Refresh()
             local label = buttonLabel(entry)
             if label then
                 row.button:SetText(label)
-                row.button:SetPrimary(mode ~= "auctions" and mode ~= "craft"
-                    and (entry.stage == "ready" or entry.stage == "confirm"))
+                row.button:SetStyle(UI.ButtonStyle(entry))
                 row.button:Show()
             else
                 row.button:Hide()
@@ -1031,6 +1315,10 @@ local function dock(frame)
         window:SetFrameLevel((frame:GetFrameLevel() or 0) + 100)
     end
     window:SetMovable(false)
+    -- The auction house's round portrait hangs over its top left corner.
+    -- Magpie leaves that corner of its title strip empty, so the portrait
+    -- is not cut through.
+    if window.SetNotch then window:SetNotch(PORTRAIT_NOTCH) end
     docked = true
 end
 
@@ -1040,8 +1328,9 @@ local function undock()
     window:SetParent(UIParent)
     window:SetFrameStrata("HIGH")
     window:SetMovable(true)
+    if window.SetNotch then window:SetNotch(0) end
     window:ClearAllPoints()
-    window:SetSize(WIDTH, 110 + ROWS * ROW_HEIGHT)
+    window:SetSize(WIDTH, HEIGHT)
     restorePosition()
 end
 

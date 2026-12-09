@@ -1,11 +1,13 @@
--- The settings menu: one row per setting, each with its own buttons.
+-- The settings menu: a list of pages down the left, and on each page one
+-- row per setting with a line on what it does and its control at the right.
 
 local _, ns = ...
 
 local Settings = {}
 ns.Settings = Settings
 
-local WIDTH, LINE = 420, 20
+local WIDTH, HEIGHT, NAV, FOOTER = 660, 450, 150, 42
+local ROW, LINE = 44, 20
 local panel
 local refreshers = {}
 
@@ -179,10 +181,85 @@ local function valueSlider(parent, item, x, y, width)
     end
 end
 
+-- The pages of the menu, in the order they are listed down its left side.
+-- `options` are names from ns.Options and `toggles` keys from ns.Toggles;
+-- any setting no page names lands on a last page called More.
+local PAGES = {
+    { title = "Finding deals", sub = "What counts as a deal when Magpie scans.",
+      options = { "discount", "profit", "spend", "sales" }, sellMode = true,
+      toggles = { "skipJunk", "skipRandomStats" } },
+    { title = "Selling", sub = "How Magpie prices what you hand to the Sell page.",
+      options = { "length", "undercut" } },
+    { title = "Scanning & alerts", sub = "How Magpie tells you about deals and undercuts.",
+      toggles = { "autoScan", "dealSound", "dealFlash", "undercutAlerts" } },
+    { title = "Window", sub = "Where Magpie shows up.",
+      toggles = { "showWithAuctionHouse", "dockInAuctionHouse", "showMinimap" } },
+    { title = "Tooltips", sub = "What Magpie adds when you point at an item.",
+      toggles = { "tooltipPrices", "tooltipGraph" } },
+}
+Settings.PAGES = PAGES
+
+-- A shorter name for a setting than the one chat uses, and one line on
+-- what it does.
+local TITLES = {
+    skipJunk = "Leave out junk", skipRandomStats = "Leave out random-stat gear",
+    autoScan = "Keep scanning", undercutAlerts = "Undercut alerts",
+    showWithAuctionHouse = "Open with the auction house",
+    dockInAuctionHouse = "Sit inside the auction house",
+    tooltipGraph = "Price history graph on item tooltips",
+    length = "Auction length",
+}
+local HELP = {
+    discount = "How far below the usual price an auction must be.",
+    profit = "Leave out deals that would make less than this.",
+    spend = "Never flag a purchase bigger than this.",
+    sales = "Leave out items that sell slower than this.",
+    length = "How long your auctions run.",
+    undercut = "How far under the lowest listing you post. 0 is one coin.",
+    skipJunk = "Grey items and white weapons and armour.",
+    skipRandomStats = "Gear that comes \"of the Monkey\", \"of the Bear\" and so on.",
+    autoScan = "Scan again by itself while the Deals tab is open.",
+    dealSound = "A short sound, once per scan.",
+    dealFlash = "Two soft pulses around the edge of the screen.",
+    undercutAlerts = "A line in chat when any character's auction is undercut.",
+    showWithAuctionHouse = "When Magpie is not sitting inside it.",
+    dockInAuctionHouse = "As a Magpie tab on the auction house window.",
+    showMinimap = "Left-click it for this menu, right-click for the window.",
+    tooltipPrices = "Magpie's usual price under an item's tooltip.",
+    tooltipGraph = "The last days of prices, drawn under the tooltip.",
+}
+local LENGTHS = { "2 h", "8 h", "24 h" }
+
+local function find(list, field, value)
+    for _, item in ipairs(list) do
+        if item[field] == value then return item end
+    end
+    return nil
+end
+
+local pages, navItems, shownPage = {}, {}, 1
+
+-- Shows one page of the menu. Returns the page number now shown.
+function Settings.ShowPage(number)
+    number = math.floor(tonumber(number) or 1)
+    if not pages[number] then number = 1 end
+    shownPage = number
+    for index, page in ipairs(pages) do
+        if index == number then page:Show() else page:Hide() end
+        if navItems[index] then navItems[index].SetChosen(index == number) end
+    end
+    return shownPage
+end
+
+function Settings.Page() return shownPage end
+function Settings.PageCount() return #pages end
+function Settings.PageTitle(number) return pages[number] and pages[number].title end
+
 local function build()
-    local rows = #ns.Options + #ns.Toggles + 2
-    for _, section in ipairs(Settings.sections) do rows = rows + 1 + section.count() end
-    panel = ns.Skin.Window(WIDTH, 70 + rows * LINE, "Magpie settings")
+    local Skin = ns.Skin
+    local C = Skin.colors
+    local PW = WIDTH - NAV -- the width of a page
+    panel = Skin.Window(WIDTH, HEIGHT, "Magpie settings")
     panel:SetPoint("CENTER", UIParent, "CENTER", -200, 40)
     panel:SetFrameStrata("DIALOG")
     -- Closing the menu with a value still being typed keeps that value.
@@ -192,61 +269,236 @@ local function build()
         end
     end)
 
-    local y = -36
-    for _, item in ipairs(ns.Options) do
-        label(panel, item.label, 16, y - 4)
+    -- The list of pages down the left.
+    local top = -(Skin.TITLE + 2)
+    local navBand = Skin.Fill(panel, "sunk", "BORDER")
+    navBand:SetPoint("TOPLEFT", panel, "TOPLEFT", 1, top)
+    navBand:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 1, FOOTER)
+    navBand:SetWidth(NAV - 1)
+    local navLine = Skin.Fill(panel, "line", "ARTWORK")
+    navLine:SetPoint("TOPLEFT", panel, "TOPLEFT", NAV, top)
+    navLine:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", NAV, FOOTER)
+    navLine:SetWidth(1)
+
+    -- Makes a page and its entry in the list. Returns the page, a frame
+    -- with a running `y` for the next row.
+    local function addPage(title, sub)
+        local index = #pages + 1
+        local page = CreateFrame("Frame", nil, panel)
+        page:SetPoint("TOPLEFT", panel, "TOPLEFT", NAV + 1, top)
+        page:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -1, FOOTER)
+        page.title = title
+        local heading = Skin.Text(page, 14)
+        heading:SetPoint("TOPLEFT", page, "TOPLEFT", 18, -12)
+        heading:SetText(title)
+        local under = Skin.Text(page, 11, "muted")
+        under:SetPoint("TOPLEFT", page, "TOPLEFT", 18, -31)
+        under:SetText(sub or "")
+        page.y = -52
+        pages[index] = page
+
+        local item = CreateFrame("Button", nil, panel)
+        item:SetSize(NAV - 1, 30)
+        item:SetPoint("TOPLEFT", panel, "TOPLEFT", 1, top - 8 - (index - 1) * 30)
+        local glow = Skin.Fill(item, "accent", "BACKGROUND", 0.10)
+        glow:SetAllPoints()
+        local over = Skin.Fill(item, "hover", "BACKGROUND", 0.6)
+        over:SetAllPoints()
+        over:Hide()
+        local edge = Skin.Fill(item, "accent", "ARTWORK")
+        edge:SetPoint("TOPLEFT", item, "TOPLEFT", 0, 0)
+        edge:SetPoint("BOTTOMLEFT", item, "BOTTOMLEFT", 0, 0)
+        edge:SetWidth(2)
+        local words = Skin.Text(item, 12, "muted")
+        words:SetPoint("LEFT", item, "LEFT", 14, 0)
+        words:SetText(title)
+        local chosen = false
+        item.SetChosen = function(on)
+            chosen = on and true or false
+            local tone = chosen and C.text or C.muted
+            words:SetTextColor(tone[1], tone[2], tone[3])
+            if chosen then glow:Show(); edge:Show() else glow:Hide(); edge:Hide() end
+        end
+        item:SetScript("OnEnter", function() if not chosen then over:Show() end end)
+        item:SetScript("OnLeave", function() over:Hide() end)
+        item:SetScript("OnClick", function() Settings.ShowPage(index) end)
+        navItems[index] = item
+        return page
+    end
+
+    -- A row on a page: a hairline, the setting's name and one line on what
+    -- it does. `room` is the width its control needs at the right.
+    local function describe(page, title, help, room)
+        local line = Skin.Fill(page, "line", "BORDER")
+        line:SetPoint("TOPLEFT", page, "TOPLEFT", 18, page.y)
+        line:SetPoint("TOPRIGHT", page, "TOPRIGHT", -18, page.y)
+        line:SetHeight(1)
+        local name = Skin.Text(page, 12)
+        name:SetPoint("TOPLEFT", page, "TOPLEFT", 18, page.y - (help and 8 or 15))
+        name:SetText(title)
+        if help then
+            local words = Skin.Text(page, 11, "muted")
+            words:SetPoint("TOPLEFT", page, "TOPLEFT", 18, page.y - 24)
+            words:SetWidth(PW - 36 - room - 10)
+            words:SetJustifyH("LEFT")
+            if words.SetWordWrap then words:SetWordWrap(false) end
+            words:SetText(help)
+        end
+    end
+
+    -- Joined buttons for a pick-one setting. `chosen()` says which is on.
+    local function segments(page, labels, width, chosen, pick)
+        local buttons = {}
+        local x = PW - 18 - #labels * width - (#labels - 1) * 2
+        for index, text in ipairs(labels) do
+            local button = Skin.Button(page, width, 22)
+            button:SetPoint("TOPLEFT", page, "TOPLEFT", x + (index - 1) * (width + 2), page.y - 11)
+            button:SetText(text)
+            button:SetScript("OnClick", function()
+                pick(index)
+                Settings.Refresh()
+            end)
+            buttons[index] = button
+        end
+        refreshers[#refreshers + 1] = function()
+            local on = chosen()
+            for index, button in ipairs(buttons) do button:SetActive(index == on) end
+        end
+        return buttons
+    end
+
+    local function optionRow(page, item)
+        local y = page.y - 12
         if item.slider then
-            -- A small box for the number, and a slider where the buttons would be.
-            refreshers[#refreshers + 1] = valueBox(panel, item, 204, y - 1, 46)
-            refreshers[#refreshers + 1] = valueSlider(panel, item, 258, y - 1, WIDTH - 258 - 18)
+            -- A small box for the number, and a slider beside it.
+            describe(page, item.label, HELP[item.name] or item.help, 180)
+            refreshers[#refreshers + 1] = valueSlider(page, item, PW - 18 - 180, y, 124)
+            refreshers[#refreshers + 1] = valueBox(page, item, PW - 18 - 46, y, 46)
+        elseif item.money then
+            -- Gold and silver in boxes of their own, each with its coin.
+            describe(page, item.label, HELP[item.name] or item.help, 130)
+            refreshers[#refreshers + 1] = valueBox(page, item, PW - 18 - 130, y, 58, "gold")
+            refreshers[#refreshers + 1] = valueBox(page, item, PW - 18 - 46, y, 30, "silver")
+        elseif item.name == "length" then
+            describe(page, TITLES.length, HELP.length, 150)
+            Settings.lengthButtons = segments(page, LENGTHS, 48,
+                function() return ns.settings[item.key] end,
+                function(index) ns.SetOption(item.name, index) end)
         else
-            if item.money then
-                -- Gold and silver in boxes of their own, each with its coin.
-                refreshers[#refreshers + 1] = valueBox(panel, item, 204, y - 1, 58, "gold")
-                refreshers[#refreshers + 1] = valueBox(panel, item, 284, y - 1, 30, "silver")
-            else
-                refreshers[#refreshers + 1] = valueBox(panel, item, 204, y - 1)
-            end
-            local less = ns.Skin.Button(panel, 26)
-            less:SetPoint("TOPLEFT", panel, "TOPLEFT", WIDTH - 76, y)
+            describe(page, TITLES[item.name] or item.label, HELP[item.name] or item.help, 140)
+            refreshers[#refreshers + 1] = valueBox(page, item, PW - 18 - 136, y, 76)
+            local less = Skin.Button(page, 26, 20)
+            less:SetPoint("TOPLEFT", page, "TOPLEFT", PW - 18 - 56, y)
             less:SetText("-")
             less:SetScript("OnClick", function() Settings.Step(item.name, -1) end)
-            local more = ns.Skin.Button(panel, 26)
-            more:SetPoint("TOPLEFT", panel, "TOPLEFT", WIDTH - 44, y)
+            local more = Skin.Button(page, 26, 20)
+            more:SetPoint("TOPLEFT", page, "TOPLEFT", PW - 18 - 26, y)
             more:SetText("+")
             more:SetScript("OnClick", function() Settings.Step(item.name, 1) end)
         end
-        y = y - LINE
+        page.y = page.y - ROW
     end
 
-    local function toggleRow(text, isOn, flip)
-        label(panel, text, 16, y - 4)
-        local button = ns.Skin.Button(panel, 58)
-        button:SetPoint("TOPLEFT", panel, "TOPLEFT", WIDTH - 76, y)
-        button:SetScript("OnClick", function()
+    -- An on/off row: the switch is teal with its knob to the right when on.
+    Settings.switches = {}
+    local function switchRow(page, title, help, isOn, flip, key)
+        describe(page, title, help, 40)
+        local switch = Skin.Switch(page, function()
             flip()
             Settings.Refresh()
         end)
-        refreshers[#refreshers + 1] = function()
-            button:SetText(isOn() and "On" or "Off")
+        switch:SetPoint("TOPRIGHT", page, "TOPRIGHT", -18, page.y - (help and 14 or 12))
+        refreshers[#refreshers + 1] = function() switch:SetOn(isOn()) end
+        if key then Settings.switches[key] = switch end
+        page.y = page.y - (help and ROW or 40)
+    end
+
+    local placed = {}
+    local function fill(page, spec)
+        for _, name in ipairs(spec.options or {}) do
+            local item = find(ns.Options, "name", name)
+            if item then
+                optionRow(page, item)
+                placed[name] = true
+            end
         end
-        y = y - LINE
+        if spec.sellMode and ns.UI and ns.UI.SELL_MODES then
+            -- The same choice as the tick boxes on the Deals tab.
+            local labels = {}
+            for index, choice in ipairs(ns.UI.SELL_MODES) do labels[index] = choice.label end
+            describe(page, "How you sell", "Quick relists under today's listings. Hold waits for the 5-day average.", 164)
+            Settings.sellButtons = segments(page, labels, 52, function()
+                for index, choice in ipairs(ns.UI.SELL_MODES) do
+                    if choice.key == (ns.settings.sellMode or "both") then return index end
+                end
+            end, function(index) ns.UI.SetSellMode(ns.UI.SELL_MODES[index].key) end)
+            page.y = page.y - ROW
+        end
+        for _, key in ipairs(spec.toggles or {}) do
+            local item = find(ns.Toggles, "key", key)
+            if item then
+                switchRow(page, TITLES[key] or item.label, HELP[key],
+                    function() return ns.settings[key] end, function() Settings.Flip(key) end, key)
+                placed[key] = true
+            end
+        end
     end
 
+    for _, spec in ipairs(PAGES) do fill(addPage(spec.title, spec.sub), spec) end
+
+    -- Settings added since this list of pages was written still get a home.
+    local more = { options = {}, toggles = {} }
+    for _, item in ipairs(ns.Options) do
+        if not placed[item.name] then more.options[#more.options + 1] = item.name end
+    end
     for _, item in ipairs(ns.Toggles) do
-        toggleRow(item.label, function() return ns.settings[item.key] end,
-            function() Settings.Flip(item.key) end)
+        if not placed[item.key] then more.toggles[#more.toggles + 1] = item.key end
     end
+    if #more.options + #more.toggles > 0 then fill(addPage("More", "Other settings."), more) end
 
+    -- A page for each section another file adds (the crafting professions):
+    -- one short on/off row each, in two columns when there are many.
     for _, section in ipairs(Settings.sections) do
-        label(panel, section.title, 16, y - 6, "accent")
-        y = y - LINE
-        section.rows(toggleRow)
+        local page = addPage(section.page or "Crafting", section.title)
+        local count, index = section.count(), 0
+        local perColumn = count > 11 and math.ceil(count / 2) or count
+        local startY = page.y
+        section.rows(function(text, isOn, flip)
+            local column = index >= perColumn and 1 or 0
+            local y = startY - (index - column * perColumn) * 26
+            local x = 18 + column * math.floor((PW - 36) / 2 + 8)
+            local name = Skin.Text(page, 12)
+            name:SetPoint("TOPLEFT", page, "TOPLEFT", x, y - 7)
+            name:SetText(text)
+            local switch = Skin.Switch(page, function()
+                flip()
+                Settings.Refresh()
+            end)
+            local right = column == 0 and perColumn < count and (x + math.floor((PW - 36) / 2) - 8) or (PW - 18)
+            switch:SetPoint("TOPRIGHT", page, "TOPLEFT", right, y - 5)
+            refreshers[#refreshers + 1] = function() switch:SetOn(isOn()) end
+            index = index + 1
+        end)
     end
 
-    y = y - 6
-    local skip = ns.Skin.Button(panel, 170)
-    skip:SetPoint("TOPLEFT", panel, "TOPLEFT", 16, y)
+    -- Along the bottom, whatever page is open.
+    local footBand = Skin.Fill(panel, "sunk", "BORDER")
+    footBand:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 1, 1)
+    footBand:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -1, 1)
+    footBand:SetHeight(FOOTER - 1)
+    local footLine = Skin.Fill(panel, "line", "ARTWORK")
+    footLine:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 1, FOOTER)
+    footLine:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -1, FOOTER)
+    footLine:SetHeight(1)
+    local reset = Skin.Button(panel, 130, 24)
+    reset:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 12, 9)
+    reset:SetText("Reset to defaults")
+    reset:SetScript("OnClick", function()
+        ns.ResetOptions()
+        Settings.Refresh()
+    end)
+    local skip = Skin.Button(panel, 150, 24)
+    skip:SetPoint("LEFT", reset, "RIGHT", 8, 0)
     skip:SetScript("OnClick", function()
         ns.Scanner.ClearSkipped()
         Settings.Refresh()
@@ -254,15 +506,11 @@ local function build()
     refreshers[#refreshers + 1] = function()
         skip:SetText(("Clear skip list (%d)"):format(ns.Scanner.SkippedCount()))
     end
-    local reset = ns.Skin.Button(panel, 170)
-    reset:SetPoint("TOPLEFT", panel, "TOPLEFT", WIDTH - 186, y)
-    reset:SetText("Reset to defaults")
-    reset:SetScript("OnClick", function()
-        ns.ResetOptions()
-        Settings.Refresh()
-    end)
-    y = y - LINE
-    label(panel, "Changes apply to the next scan.", 16, y - 4, "muted")
+    local note = Skin.Text(panel, 11, "muted")
+    note:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -14, 15)
+    note:SetText("Changes apply to the next scan.")
+
+    Settings.ShowPage(shownPage)
 end
 
 function Settings.Refresh()
@@ -280,6 +528,7 @@ function Settings.Show()
         if not ok then
             if panel and panel.Hide then pcall(panel.Hide, panel) end
             panel, refreshers = nil, {}
+            for index = #pages, 1, -1 do pages[index], navItems[index] = nil, nil end
             ns.Print("could not build the settings menu (" .. tostring(problem)
                 .. "). /magpie set still works in chat.")
             return false
