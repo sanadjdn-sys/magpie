@@ -43,9 +43,16 @@ local function canAfford(cost)
     return not GetMoney or GetMoney() >= cost
 end
 
+Buy.CHECK_SECONDS = 8
+local checks = 0
+
 -- Step 1, from a click: look up the live listings for this deal.
 function Buy.Check(deal)
     if not ns.Scanner.IsOpen() then return false, "open the auction house first" end
+    -- A scan still asking for pages and a lookup at the same moment make
+    -- the game drop one of them ("you are doing that too fast"), so the
+    -- scan gives way to the click. The last full results stay up.
+    if ns.Scanner.IsScanning() then ns.Scanner.OnOtherSearch() end
     -- Same call the Phase 0 probe verified on the live client.
     local ok, err = api("SendSearchQuery", deal.itemKey, {}, false)
     if not ok then return false, "the game refused the lookup (" .. tostring(err) .. ")" end
@@ -62,6 +69,18 @@ function Buy.Check(deal)
     -- check found others listing at.
     deal.usual = deal.usual or deal.average or deal.reference
     deal.reference, deal.rivals = deal.usual, nil
+    -- A lookup the game never answers must not leave the row checking
+    -- forever, which would also hold the auto-scan back.
+    checks = checks + 1
+    local id = checks
+    deal.checkID = id
+    if C_Timer and C_Timer.After then
+        C_Timer.After(Buy.CHECK_SECONDS, function()
+            if deal.stage == "checking" and deal.checkID == id then
+                fail(deal, "the game did not answer, press Check again")
+            end
+        end)
+    end
     refresh()
     return true
 end
