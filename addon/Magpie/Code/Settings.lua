@@ -45,8 +45,32 @@ end
 local boxes = {}
 Settings.boxes = boxes
 
+-- Money settings get a gold box and a silver box, each with its coin. A
+-- plain number in a box is that coin; something like "8g50" typed into
+-- either is read as a whole amount.
+local COINS = {
+    gold = "Interface\\MoneyFrame\\UI-GoldIcon",
+    silver = "Interface\\MoneyFrame\\UI-SilverIcon",
+}
+
+local function moneyParts(copper)
+    copper = math.floor(tonumber(copper) or 0)
+    return math.floor(copper / 10000), math.floor(copper % 10000 / 100)
+end
+
+-- Copper for what was typed into one part of a money setting.
+function Settings.MoneyFromPart(part, text, current)
+    text = tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    local gold, silver = moneyParts(current)
+    if text == "" then text = "0" end
+    if not text:match("^%d+$") then return ns.ParseMoney(text) end
+    local number = tonumber(text)
+    if part == "gold" then return number * 10000 + silver * 100 end
+    return gold * 10000 + number * 100
+end
+
 -- A box showing a setting's value. Click it, type a new value and press Enter.
-local function valueBox(parent, item, x, y, width)
+local function valueBox(parent, item, x, y, width, part)
     local box = CreateFrame("EditBox", nil, parent)
     box:SetSize(width or 118, LINE - 2)
     box:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
@@ -57,14 +81,27 @@ local function valueBox(parent, item, x, y, width)
     fill:SetAllPoints()
     fill:SetColorTexture(0.04, 0.05, 0.06, 1)
     ns.Skin.Border(box)
-    local function show() box:SetText(item.show(ns.settings[item.key])) end
+    local function show()
+        if part then
+            local gold, silver = moneyParts(ns.settings[item.key])
+            box:SetText(tostring(part == "gold" and gold or silver))
+        else
+            box:SetText(item.show(ns.settings[item.key]))
+        end
+    end
     -- What was typed is kept when Enter is pressed and also when the box is
     -- simply left: clicking elsewhere or closing the menu must not lose it.
     local shown, dropped = nil, false
     local function keep()
         local text = box:GetText()
-        if not dropped and type(text) == "string" and text ~= "" and text ~= shown then
-            local ok, message = ns.TypeOption(item.name, text)
+        if not dropped and type(text) == "string" and text ~= shown and (part or text ~= "") then
+            local ok, message
+            if part then
+                local copper = Settings.MoneyFromPart(part, text, ns.settings[item.key])
+                ok, message = ns.SetOption(item.name, copper and copper / 10000)
+            else
+                ok, message = ns.TypeOption(item.name, text)
+            end
             if not ok and message then ns.Print(message) end
         end
         dropped = false
@@ -93,6 +130,14 @@ local function valueBox(parent, item, x, y, width)
         end)
     end)
     box:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    if part then
+        box:SetJustifyH("RIGHT")
+        local coin = parent:CreateTexture(nil, "ARTWORK")
+        coin:SetSize(13, 13)
+        coin:SetPoint("LEFT", box, "RIGHT", 3, 0)
+        coin:SetTexture(COINS[part])
+        box.coin = coin
+    end
     return show
 end
 
@@ -155,7 +200,13 @@ local function build()
             refreshers[#refreshers + 1] = valueBox(panel, item, 204, y - 1, 46)
             refreshers[#refreshers + 1] = valueSlider(panel, item, 258, y - 1, WIDTH - 258 - 18)
         else
-            refreshers[#refreshers + 1] = valueBox(panel, item, 204, y - 1)
+            if item.money then
+                -- Gold and silver in boxes of their own, each with its coin.
+                refreshers[#refreshers + 1] = valueBox(panel, item, 204, y - 1, 58, "gold")
+                refreshers[#refreshers + 1] = valueBox(panel, item, 284, y - 1, 30, "silver")
+            else
+                refreshers[#refreshers + 1] = valueBox(panel, item, 204, y - 1)
+            end
             local less = ns.Skin.Button(panel, 26)
             less:SetPoint("TOPLEFT", panel, "TOPLEFT", WIDTH - 76, y)
             less:SetText("-")
