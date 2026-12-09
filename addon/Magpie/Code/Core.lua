@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.16.11"
+ns.version = "0.16.12"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -34,6 +34,7 @@ ns.defaults = {
     showMinimap = true,      -- show the minimap button
     minimapAngle = 215,      -- where the button sits around the minimap, in degrees
     postDuration = 2,        -- auction length when posting: 1 = 2 h, 2 = 8 h, 3 = 24 h (Forever)
+    sellMode = "both",       -- Deals: "quick" (under the current listings), "hold" (5-day average) or "both"
     undercutPercent = 0,     -- undercut the lowest listing by this share (0 = the smallest step)
 }
 

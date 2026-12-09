@@ -363,6 +363,7 @@ local function help()
     print("  /magpie log          what you bought through Magpie and the expected profit")
     print("  /magpie forget <item> drop what Magpie recorded you paid for an item")
     print("  /magpie recheck   show deals again that a check turned down")
+    print("  /magpie mode quick|hold|both   which way you sell, for the Deals list")
     print("  /magpie status       what is loaded and the current settings")
 end
 
@@ -426,6 +427,12 @@ SlashCmdList["MAGPIE"] = function(input)
             or "post debug off.")
     elseif command == "post" then
         post(argument)
+    elseif command == "mode" then
+        if ns.UI.SetSellMode(argument) then
+            ns.Print("deals now judged for a " .. argument .. " sell.")
+        else
+            ns.Print("/magpie mode quick|hold|both: judge deals on a quick sell, on holding for the 5-day average, or either.")
+        end
     elseif command == "recheck" then
         ns.Print(("%d checked deals will show again from the next scan."):format(ns.Buy.ForgetChecks()))
     elseif command == "forget" then

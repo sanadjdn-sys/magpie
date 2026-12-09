@@ -152,11 +152,16 @@ local function resale(deal, rivalPrice, unit, quantity, settings)
     deal.quick = rivalPrice and (ns.Deals.NetSale(rivalPrice - 1, settings) - unit) * quantity or nil
     deal.offAvg = 1 - unit / average
     deal.offNow = rivalPrice and 1 - unit / rivalPrice or nil
-    if deal.hold < settings.minProfit and (not deal.quick or deal.quick < settings.minProfit) then
-        return nil
-    end
+    local sellMode = settings.sellMode or "both"
+    local holdPays = sellMode ~= "quick" and deal.hold >= settings.minProfit
+    local quickPays = sellMode ~= "hold" and deal.quick and deal.quick >= settings.minProfit
+    if not holdPays and not quickPays then return nil end
+    if sellMode == "hold" then return deal.hold end
     local price = average
-    if rivalPrice and rivalPrice - 1 < price then
+    if sellMode == "quick" and rivalPrice then
+        price = rivalPrice - 1
+        deal.rivals, deal.reference = rivalPrice, price
+    elseif rivalPrice and rivalPrice - 1 < price then
         price = rivalPrice - 1
         deal.rivals = rivalPrice
         deal.reference = price
@@ -221,6 +226,7 @@ local function onItemResults(itemKey)
         -- The next listing up is what this one would have to be sold under.
         local profit = resale(deal, second, best.unit, best.quantity, ns.settings)
         if not profit then
+            if not second then return dud(deal, "nothing else listed to sell under") end
             return dud(deal, "others are listed at " .. ns.FormatMoney(second) .. ", too little profit")
         end
         fresh.profit = profit

@@ -79,7 +79,7 @@ local QUALITY = {
     [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd", [4] = "a335ee", [5] = "ff8000",
 }
 
-local window, statusText, scanButton, refreshButton, scrollBar, shopBar
+local window, statusText, scanButton, refreshButton, scrollBar, shopBar, sellModeBar
 local modeButtons, headers = {}, {}
 local mode = "deals" -- "deals" lists scan results, "sell" the bags, "craft" crafting flips
 local rows = {}
@@ -526,6 +526,12 @@ function UI.StatusLine()
     if scanner.Checked and scanner.Checked() > 0 then
         slow = slow .. (" %d checked, hidden."):format(scanner.Checked())
     end
+    local sellMode = ns.settings.sellMode
+    if sellMode == "quick" then
+        prices = "Quick sell: profit relisting under the others now. " .. prices
+    elseif sellMode == "hold" then
+        prices = "Hold: profit at the 5-day average. " .. prices
+    end
     return ("%s %d deals from %d items scanned %d min ago.%s"):format(prices,
         #scanner.Deals(), scanner.Seen(), math.floor((time() - scanner.ScannedAt()) / 60), slow)
 end
@@ -613,6 +619,26 @@ function UI.GraphMarks(entry)
     return { average = usual(entry.itemID) }
 end
 
+UI.SELL_MODES = {
+    { key = "quick", label = "Quick", width = 52,
+      help = "Deals you can relist straight away just under the other listings up now." },
+    { key = "hold", label = "Hold", width = 48,
+      help = "Deals worth it if you wait to sell at the 5-day average." },
+    { key = "both", label = "Both", width = 48,
+      help = "Deals where either way pays. Profit is from the lower of the two prices." },
+}
+
+-- From the Quick / Hold / Both buttons, or /magpie mode.
+function UI.SetSellMode(key)
+    local valid = false
+    for _, choice in ipairs(UI.SELL_MODES) do if choice.key == key then valid = true end end
+    if not valid then return false end
+    ns.settings.sellMode = key
+    ns.Buy.Reset()
+    if not ns.Scanner.Reevaluate() then UI.Refresh() end
+    return true
+end
+
 local function build()
     local Skin = ns.Skin
     window = Skin.Window(WIDTH, 110 + ROWS * ROW_HEIGHT, "Magpie", savePosition)
@@ -650,6 +676,30 @@ local function build()
     refreshButton:SetText("Refresh")
     refreshButton:SetScript("OnClick", startScan)
     UI.refreshButton = refreshButton
+
+    -- On the Deals tab: which way the player sells, which decides what
+    -- counts as a deal and the profit shown.
+    sellModeBar = {}
+    local right = refreshButton
+    for i = #UI.SELL_MODES, 1, -1 do
+        local choice = UI.SELL_MODES[i]
+        local button = Skin.Button(window, choice.width)
+        button:SetPoint("RIGHT", right, "LEFT", right == refreshButton and -10 or -2, 0)
+        button:SetText(choice.label)
+        button:SetScript("OnClick", function() UI.SetSellMode(choice.key) end)
+        if button.HookScript then
+            button:HookScript("OnEnter", function(self)
+                if not GameTooltip then return end
+                GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+                GameTooltip:AddLine(choice.label .. " sell")
+                GameTooltip:AddLine(choice.help, 1, 1, 1, true)
+                GameTooltip:Show()
+            end)
+            button:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        end
+        sellModeBar[choice.key] = button
+        right = button
+    end
 
     local previous = scanButton
     for _, tab in ipairs({ { "deals", "Deals" }, { "shop", "Shop" }, { "sell", "Sell" },
@@ -863,6 +913,13 @@ local function drawHeaders()
     end
     for name, button in pairs(modeButtons) do
         button:SetActive(name == mode)
+    end
+    if sellModeBar then
+        local current = ns.settings.sellMode or "both"
+        for key, button in pairs(sellModeBar) do
+            if mode == "deals" then button:Show() else button:Hide() end
+            button:SetActive(key == current)
+        end
     end
     if refreshButton then
         if mode == "deals" and not ns.Scanner.IsScanning() then refreshButton:Show() else refreshButton:Hide() end

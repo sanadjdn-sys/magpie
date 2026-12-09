@@ -358,6 +358,17 @@ function Scanner.Start(auto)
     return true
 end
 
+-- Judges the last scan's rows again, after a setting that decides what a
+-- deal is has changed. Reads what the game already holds; sends nothing.
+function Scanner.Reevaluate()
+    if state.run or not state.scannedAt then return false end
+    local ok, results = api("GetBrowseResults")
+    if not ok or type(results) ~= "table" or #results == 0 then return false end
+    state.deals, state.slow = Scanner.Evaluate(results)
+    changed("scan")
+    return true
+end
+
 function Scanner.IsOpen() return state.open end
 function Scanner.IsScanning() return state.run ~= nil end
 function Scanner.Pages() return state.run and state.run.pages or 0 end

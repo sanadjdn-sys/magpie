@@ -472,6 +472,21 @@ def test_going(files):
     # would not show.
     quick = ns.Deals.Evaluate(10, 65000)
     assert quick.quickOnly and quick.quick == int(120000 * 0.95) - 65000 and quick.hold >= 0
+    # The player's choice on the Deals window: quick sells, holding, or both.
+    g.slash("mode quick")
+    assert ns.settings.sellMode == "quick" and "quick sell" in g.output()
+    assert ns.Deals.Evaluate(2, 100000)[1] == "not cheap enough", "only a hold pays"
+    assert ns.Deals.Evaluate(10, 65000).profit == int(120000 * 0.95) - 65000
+    assert ns.Deals.Evaluate(1, 50000).profit == int(113000 * 0.95) - 50000
+    assert ns.UI.SetSellMode("hold") is True
+    assert ns.Deals.Evaluate(10, 65000)[1] in ("not cheap enough", "profit too small"), "only a quick flip pays"
+    hold = ns.Deals.Evaluate(1, 50000)
+    assert hold.profit == int(169000 * 0.95) - 50000 and hold.reference == 169000
+    assert ns.UI.SetSellMode("sideways") is False and ns.settings.sellMode == "hold"
+    g.slash("mode")
+    assert "quick|hold|both" in g.output()
+    ns.UI.SetSellMode("both")
+    assert ns.Deals.Evaluate(2, 100000).profit == held.profit
     # Quick-only with a stale Now: left out of a scan.
     rows = lua.eval("""{ { itemKey = { itemID = 10, itemLevel = 1, itemSuffix = 0 }, minPrice = 65000, totalQuantity = 5 },
         { itemKey = { itemID = 10, itemLevel = 2, itemSuffix = 0 }, minPrice = 65000, totalQuantity = 9 } }""")
