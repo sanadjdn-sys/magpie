@@ -53,7 +53,8 @@ function Outside.OnPlaceBid(auctionID, amount)
     if not itemID or not row.buyoutAmount or row.buyoutAmount <= 0 or amount < row.buyoutAmount then
         return -- an ordinary bid, or a listing Magpie cannot identify
     end
-    pending[auctionID] = { itemID = itemID, quantity = row.quantity or 1, cost = amount }
+    -- One purchase buys one item at the row's buyout, however many the row groups.
+    pending[auctionID] = { itemID = itemID, quantity = 1, cost = row.buyoutAmount }
 end
 
 -- After the game's ConfirmCommoditiesPurchase.

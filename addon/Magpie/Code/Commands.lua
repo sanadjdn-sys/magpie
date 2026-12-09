@@ -361,6 +361,7 @@ local function help()
     print("  /magpie set          show or change the deal settings")
     print("  /magpie profit       what your flips really made, sale by sale")
     print("  /magpie log          what you bought through Magpie and the expected profit")
+    print("  /magpie forget <item> drop what Magpie recorded you paid for an item")
     print("  /magpie status       what is loaded and the current settings")
 end
 
@@ -424,6 +425,13 @@ SlashCmdList["MAGPIE"] = function(input)
             or "post debug off.")
     elseif command == "post" then
         post(argument)
+    elseif command == "forget" then
+        local itemID = parseItem(argument)
+        if not itemID then
+            ns.Print("/magpie forget <item link or id> drops what Magpie recorded you paid for that item.")
+        else
+            ns.Print(("forgot %d purchase records of %s."):format(ns.Ledger.Forget(itemID), ns.ItemLabel(itemID)))
+        end
     elseif command == "log" then
         if argument == "clear" then
             ns.Ledger.Clear()

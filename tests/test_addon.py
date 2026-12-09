@@ -253,6 +253,18 @@ def test_scan_and_buy(files):
     assert cells.offNow == "3%" and cells.offAvg == "70%"
     ns.Buy.Reset()
 
+    # A row that groups identical auctions: its buyout is the price of one,
+    # and one purchase buys one (Zach's 12x Mithril Shield Spike at 4g each).
+    lua.execute("""ah.items[818] = {
+        { auctionID = 14, buyoutAmount = 60000, quantity = 12 },
+        { auctionID = 15, buyoutAmount = 30000 * 6, quantity = 6 },
+    }""")
+    ns.Buy.Check(first)
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", first.itemKey)
+    assert first.stage == "ready" and first.unitPrice == 60000 and first.quantity == 1 and first.cost == 60000
+    assert first.rivals == 60000 or first.now == 60000, "the rest of the group is the price to beat"
+    ns.Buy.Reset()
+
     # A real deal: the cheapest buyout that is not the player's own.
     lua.execute("""ah.items[2589] = {
         { auctionID = 21, buyoutAmount = 30000, quantity = 1, containsOwnerItem = true },
@@ -807,6 +819,15 @@ def test_outside_purchases(files):
     assert bought[0].kind == "outside" and bought[0].value == 200000
     g.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 31)
     assert len(ledger()) == 1
+    # A grouped row: one purchase is one item at the row's buyout.
+    lua.execute("ah.items[818][3] = { auctionID = 33, buyoutAmount = 54000, quantity = 2 }")
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", key)
+    g.C_AuctionHouse.PlaceBid(33, 54000)
+    g.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 33)
+    last = ledger()[-1]
+    assert (last.quantity, last.cost) == (1, 54000), (last.quantity, last.cost)
+    lua.execute("table.remove(MagpieDB.ledger); ah.items[818][3] = nil")
+    assert ns.Ledger.Forget(424242) == 0
     # A bid under the buyout, and a listing never looked up, are left alone.
     g.C_AuctionHouse.PlaceBid(32, 2000)
     g.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 32)

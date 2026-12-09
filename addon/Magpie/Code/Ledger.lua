@@ -43,6 +43,19 @@ function Ledger.BoughtOutside(itemID, quantity, cost)
     while #list > MAX_ENTRIES do table.remove(list, 1) end
 end
 
+-- Drops every purchase record of one item, for records that came out
+-- wrong. Returns how many were dropped.
+function Ledger.Forget(itemID)
+    local list, dropped = entries(), 0
+    for index = #list, 1, -1 do
+        if list[index].itemID == itemID then
+            table.remove(list, index)
+            dropped = dropped + 1
+        end
+    end
+    return dropped
+end
+
 -- What an entry should bring in if it sells at the value recorded for it.
 local function expected(entry)
     if entry.kind == "vendor" then return entry.value * entry.quantity end
