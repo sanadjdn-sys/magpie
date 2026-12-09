@@ -56,7 +56,7 @@ function Auctions.Posted(auctionID, itemID, quantity, unit, duration)
     local store = characters()
     local mine = store[characterKey()] or { auctions = {} }
     store[characterKey()] = mine
-    local hours = ({ 12, 24, 48 })[duration or 2] or 24
+    local hours = ({ 2, 8, 24 })[duration or 2] or 8 -- Forever: 2, 8 or 24 hours
     table.insert(mine.auctions, { auctionID = auctionID, itemID = itemID, quantity = quantity,
         unit = unit, expires = time() + hours * 3600 })
     mine.at = time()

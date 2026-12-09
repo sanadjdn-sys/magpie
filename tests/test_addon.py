@@ -768,7 +768,7 @@ def test_risk_and_undercuts(files):
     assert len(list(ns.Auctions.Undercut().values())) == 0
 
     # A post made through Magpie is stored, and auctions that ran out drop off.
-    ns.Auctions.Posted(80, 1210, 2, 95000, 1)
+    ns.Auctions.Posted(80, 1210, 2, 95000, 3)
     assert [(a.character, a.auctionID) for a in ns.Auctions.Stored().values()][0] == ("Alt-Realm", 80)
     lua.execute("clock = clock + 11 * 3600")
     assert [a.auctionID for a in ns.Auctions.Stored().values()] == [80, 71], "Zach's 30 min one ran out"
@@ -1718,7 +1718,7 @@ def test_shop_and_auctions(files):
     # Posting options: how many, how long, and the undercut.
     lua.execute("bags[0] = { { itemID = 2447, stackCount = 20, isBound = false }, { itemID = 1210, stackCount = 1, isBound = false } }")
     g.slash("set length 3")
-    assert "length is now 48 hours" in g.output()
+    assert "length is now 24 hours" in g.output()
     g.slash("set undercut 10")
     assert "undercut is now 10%" in g.output()
     assert ns.Sell.Suggest(lua.eval("{ marketValue = 100000, min = 90000 }")) == 81000
@@ -1731,7 +1731,16 @@ def test_shop_and_auctions(files):
     assert ns.Sell.Post(herb) is True
     ns.settings.directPost = False
     posted = list(g.calls("PostCommodity").values())[-1].args
-    assert posted[2] == 3 and posted[3] == 12, "48 hours, twelve of the stack"
+    assert posted[2] == 3 and posted[3] == 12, "24 hours, twelve of the stack"
+    expiry = lua.eval("""function(duration)
+        ns.Auctions.Posted(990 + duration, 2589, 1, 100, duration)
+        for _, mine in pairs(MagpieDB.characters) do
+            for _, a in ipairs(mine.auctions) do
+                if a.auctionID == 990 + duration then return a.expires - time() end
+            end
+        end
+    end""")
+    assert [expiry(d) for d in (1, 2, 3)] == [2 * 3600, 8 * 3600, 24 * 3600], "Forever lengths"
     g.slash("set defaults")
     assert g.MagpieDB.settings.postDuration == 2 and g.MagpieDB.settings.undercutPercent == 0
     assert ns.UI.SetMode("deals") == "deals"
