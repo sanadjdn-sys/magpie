@@ -1299,17 +1299,39 @@ def test_polish(files):
     box.scripts.OnEditFocusGained(box)
     box.label = "65s"
     box.scripts.OnEditFocusLost(box)
-    assert settings.minProfit == 6500 and box.label == "65s"
+    assert settings.minProfit == 6500 and box.label == "0" and ns.Settings.boxes[3].label == "65"
+    assert box.coin is not None and ns.Settings.boxes[3].coin is not None, "each box has its coin"
+    # Gold and silver in boxes of their own: a plain number is that coin.
+    lua.execute("""
+        local silver = ns.Settings.boxes[3]
+        function silver:GetText() return self.label end
+    """)
+    silverBox = ns.Settings.boxes[3]
+    box.scripts.OnEditFocusGained(box)
+    box.label = "8"
+    box.scripts.OnEditFocusLost(box)
+    assert settings.minProfit == 86500 and box.label == "8" and silverBox.label == "65"
+    silverBox.scripts.OnEditFocusGained(silverBox)
+    silverBox.label = "50"
+    silverBox.scripts.OnEditFocusLost(silverBox)
+    assert settings.minProfit == 85000
+    silverBox.scripts.OnEditFocusGained(silverBox)
+    silverBox.label = ""
+    silverBox.scripts.OnEditFocusLost(silverBox)
+    assert settings.minProfit == 80000, "an emptied silver box is no silver"
+    assert ns.Settings.MoneyFromPart("silver", "8g50", 0) == 85000
+    ns.Settings.Type("profit", "65s")
     box.scripts.OnEditFocusGained(box)
     box.scripts.OnEditFocusLost(box)
     assert settings.minProfit == 6500, "leaving the box untouched changes nothing"
     box.scripts.OnEditFocusGained(box)
-    box.label = "9g"
+    box.label = "9"
     box.scripts.OnEscapePressed(box)
-    assert settings.minProfit == 6500 and box.label == "65s", "Escape drops what was typed"
-    box.scripts.OnEditFocusGained(box)
-    box.label = "0"
-    box.scripts.OnEnterPressed(box)
+    assert settings.minProfit == 6500 and box.label == "0", "Escape drops what was typed"
+    lua.execute("local b = ns.Settings.boxes[3]; function b:ClearFocus() self.scripts.OnEditFocusLost(self) end")
+    silverBox.scripts.OnEditFocusGained(silverBox)
+    silverBox.label = "0"
+    silverBox.scripts.OnEnterPressed(silverBox)
     assert settings.minProfit == 0
     slider = ns.Settings.sliders.sales
     before = settings.minSalesPerDay
