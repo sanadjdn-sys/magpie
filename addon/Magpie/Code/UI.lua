@@ -355,12 +355,10 @@ end
 -- purchase. Returns true when a scan was started.
 function UI.AutoScan()
     if mode ~= "deals" or not UI.IsShown() or not ns.Scanner.AutoDue() then return false end
-    if ns.Buy.Active() then return false end
-    for _, deal in ipairs(ns.Scanner.Deals()) do
-        if deal.stage and deal.stage ~= "found" and deal.stage ~= "failed" and deal.stage ~= "sent" then
-            return false
-        end
-    end
+    -- Only a deal the player is in the middle of holds it back, and only
+    -- for a short while (Buy.HOLD_SECONDS).
+    if ns.Buy.HoldsScan() then return false end
+    ns.Buy.Reset()
     return (ns.Scanner.Start(true))
 end
 
