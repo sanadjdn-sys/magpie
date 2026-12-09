@@ -362,6 +362,7 @@ local function help()
     print("  /magpie profit       what your flips really made, sale by sale")
     print("  /magpie log          what you bought through Magpie and the expected profit")
     print("  /magpie forget <item> drop what Magpie recorded you paid for an item")
+    print("  /magpie recheck   show deals again that a check turned down")
     print("  /magpie status       what is loaded and the current settings")
 end
 
@@ -425,6 +426,8 @@ SlashCmdList["MAGPIE"] = function(input)
             or "post debug off.")
     elseif command == "post" then
         post(argument)
+    elseif command == "recheck" then
+        ns.Print(("%d checked deals will show again from the next scan."):format(ns.Buy.ForgetChecks()))
     elseif command == "forget" then
         local itemID = parseItem(argument)
         if not itemID then

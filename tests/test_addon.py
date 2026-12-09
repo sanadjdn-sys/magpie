@@ -230,6 +230,26 @@ def test_scan_and_buy(files):
     g.fire("ITEM_SEARCH_RESULTS_UPDATED", first.itemKey)
     assert first.stage == "failed" and "not cheap enough" in first.note
     assert ns.Buy.Active() is None
+    # The next scans leave a turned-down deal out while its listings stay the same.
+    ids = lambda: [d.itemID for d in ns.Scanner.Evaluate(g.ah.browse)[0].values()]
+    assert 818 not in ids() and ns.Scanner.Checked() == 1
+    lua.execute("ah.browse[2].totalQuantity = 4")
+    assert 818 not in ids(), "more listed at the same price changes nothing"
+    lua.execute("ah.browse[2].minPrice = 59000")
+    assert 818 in ids(), "a cheaper listing shows it again"
+    lua.execute("ah.browse[2].minPrice = 60000; ah.browse[2].totalQuantity = 1")
+    ns.Buy.Check(first)
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", first.itemKey)
+    assert 818 not in ids()
+    g.clock = g.clock + ns.Buy.REMEMBER_SECONDS + 1
+    assert 818 in ids(), "remembered for a few hours only"
+    g.clock = g.clock - ns.Buy.REMEMBER_SECONDS - 1
+    ns.Buy.Check(first)
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", first.itemKey)
+    g.output()
+    g.slash("recheck")
+    assert "1 checked deals will show again" in g.output() and 818 in ids()
+    lua.execute("ah.browse[2].minPrice = 60000; ah.browse[2].totalQuantity = 1")
 
     # Rival listings: the next one up is what a flip must be sold under.
     lua.execute("""ah.items[818] = {
