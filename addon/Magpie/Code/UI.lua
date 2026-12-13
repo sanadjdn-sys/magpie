@@ -371,7 +371,10 @@ function UI.AutoScan()
     -- Only a deal the player is in the middle of holds it back, and only
     -- for a short while (Buy.HOLD_SECONDS).
     if ns.Buy.HoldsScan() then return false end
-    if UI.GameBuyPageShown() then return false end
+    -- Docked, Magpie lies over that page and nobody can buy on it, so only
+    -- the floating window waits for it. (The page stays "visible" under the
+    -- docked window after a row click, which held the auto-scan back for good.)
+    if not docked and UI.GameBuyPageShown() then return false end
     ns.Buy.Reset()
     return (ns.Scanner.Start(true))
 end
@@ -1506,6 +1509,38 @@ function UI.Place()
     return docked
 end
 
+-- The game's page for one item does not always ask for that item's
+-- listings: it stayed empty until the player pressed its Refresh. So after
+-- opening it Magpie presses that same Refresh button, or, without one, asks
+-- for the listings the way a Check does. Only a search, from the player's
+-- click; it never buys. A short wait lets a stopped scan's last page land
+-- first, so the game does not drop the search as too fast.
+UI.REFRESH_DELAY = 0.3
+function UI.RefreshGameBuyPage(frame, key)
+    local function press()
+        for _, name in ipairs({ "ItemBuyFrame", "CommoditiesBuyFrame" }) do
+            local page = frame[name]
+            local list = type(page) == "table" and page.ItemList
+            local holder = type(list) == "table" and list.RefreshFrame
+            local button = type(holder) == "table" and holder.RefreshButton
+            if type(button) == "table" and button.Click and page.IsShown and page:IsShown()
+                and (not button.IsEnabled or button:IsEnabled()) then
+                if pcall(button.Click, button) then return "button" end
+            end
+        end
+        local api = C_AuctionHouse
+        if api and api.SendSearchQuery and pcall(api.SendSearchQuery, key, {}, false) then
+            return "query"
+        end
+        return nil
+    end
+    if C_Timer and C_Timer.After then
+        C_Timer.After(UI.REFRESH_DELAY, function() pcall(press) end)
+        return "later"
+    end
+    return press()
+end
+
 -- From a click on a row: shows the game's own Buy page with every listing
 -- of exactly that item. It only searches.
 function UI.Browse(entry)
@@ -1523,7 +1558,10 @@ function UI.Browse(entry)
     end
     if key and frame.SelectBrowseResult then
         if docked then UI.Hide() end
-        if pcall(frame.SelectBrowseResult, frame, { itemKey = key }) then return true end
+        if pcall(frame.SelectBrowseResult, frame, { itemKey = key }) then
+            UI.RefreshGameBuyPage(frame, key)
+            return true
+        end
     end
     local name = ns.ItemName(entry.itemID)
     if not name then return false, "the game has not sent that item's name yet, try again" end
