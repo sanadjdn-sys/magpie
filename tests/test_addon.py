@@ -1938,9 +1938,39 @@ def test_shop_and_auctions(files):
     assert count("StartCommoditiesPurchase") + count("PlaceBid") == bought, "it only searches"
     assert ns.UI.Browse(lua.eval("{ itemID = 424242 }"))[1].startswith("the game has not sent")
     # Where the game can open one item's own page, that is used: the exact item.
-    lua.execute("opened = {}; function AuctionHouseFrame:SelectBrowseResult(result) opened[#opened + 1] = result.itemKey end")
+    lua.execute("""
+        opened, refreshed = {}, 0
+        AuctionHouseFrame.ItemBuyFrame = { shown = false, ItemList = { RefreshFrame = { RefreshButton = {
+            Click = function() refreshed = refreshed + 1 end, IsEnabled = function() return true end } } } }
+        function AuctionHouseFrame.ItemBuyFrame:IsShown() return self.shown end
+        function AuctionHouseFrame.ItemBuyFrame:IsVisible() return self.shown end
+        function AuctionHouseFrame:SelectBrowseResult(result)
+            opened[#opened + 1] = result.itemKey
+            self.ItemBuyFrame.shown = true
+        end
+        runTimers = true
+    """)
+    tab.scripts.OnClick(tab)
+    lookups = count("SendSearchQuery")
     assert ns.UI.Browse(lua.eval("{ itemID = 2589, itemKey = { itemID = 2589, itemLevel = 5 } }")) is True
     assert g.opened[1].itemID == 2589 and g.opened[1].itemLevel == 5 and len(list(g.searches.values())) == 1
+    assert g.refreshed == 1, "the game's own Refresh is pressed, so the prices show at once"
+    assert count("SendSearchQuery") == lookups
+    assert count("StartCommoditiesPurchase") + count("PlaceBid") == bought, "still only searches"
+    # Back on the Magpie tab the game's buy page is still there under it:
+    # the docked window covers it, so the auto-scan carries on.
+    tab.scripts.OnClick(tab)
+    assert ns.UI.IsShown() and ns.UI.IsDocked() and ns.UI.GameBuyPageShown()
+    ns.settings.autoScan = True
+    lua.execute("clock = clock + 600")
+    assert ns.UI.AutoScan() is True, "auto-scan is not held back for good by a deal click"
+    ns.Scanner.OnOtherSearch()
+    ns.settings.autoScan = False
+    # Without a Refresh button it asks for the listings itself.
+    lua.execute("AuctionHouseFrame.ItemBuyFrame.ItemList = nil")
+    assert ns.UI.Browse(lua.eval("{ itemID = 2589, itemKey = { itemID = 2589, itemLevel = 5 } }")) is True
+    assert count("SendSearchQuery") == lookups + 1
+    lua.execute("AuctionHouseFrame.ItemBuyFrame = nil; runTimers = false")
     lua.execute("AuctionHouseFrame.SelectBrowseResult = nil")
     g.fire("AUCTION_HOUSE_CLOSED")
     assert not ns.UI.IsShown() and not ns.UI.IsDocked()
