@@ -61,13 +61,14 @@ local function isStackable(itemID)
     return ok and status ~= nil and status ~= (kinds and kinds.Item or 1)
 end
 
-local function bulkDeal(row, vendor, settings)
+local function bulkDeal(row, vendor, settings, live)
     settings = settings or ns.settings
     local total = row.totalQuantity or 1
     if total <= 1 or not isStackable(row.itemKey.itemID) then return nil end
     local quantity = math.min(total, math.floor(settings.maxSpendPerItem / row.minPrice))
     if quantity <= 1 then return nil end
-    local deal = ns.Deals.Evaluate(row.itemKey.itemID, row.minPrice, quantity, vendor, settings)
+    local deal = ns.Deals.Evaluate(row.itemKey.itemID, row.minPrice, quantity, vendor, settings,
+        nil, live)
     if deal then deal.bulk = true end
     return deal
 end
@@ -110,9 +111,12 @@ function Scanner.Evaluate(results, settings)
         if key and key.itemID and row.minPrice and row.minPrice > 0
             and (not Scanner.IsSkipped(key.itemID) or ns.Watch.Target(key.itemID)) then
             local vendor = vendorPrice(key.itemID)
+            -- Checked since login: judged by the live Now that Check found,
+            -- not the price file's (Zach: no-margin items kept coming back).
+            local live = ns.Buy.CheckedNow(key, row.minPrice)
             local deal, reason = ns.Deals.Evaluate(key.itemID, row.minPrice, 1, vendor, settings,
-                key.itemSuffix)
-            if not deal then deal = bulkDeal(row, vendor, settings) end
+                key.itemSuffix, live)
+            if not deal then deal = bulkDeal(row, vendor, settings, live) end
             if not deal and reason == "sells too slowly" then slow = slow + 1 end
             -- Junk is only worth flagging when a vendor pays more for it.
             local settings = settings or ns.settings
@@ -136,7 +140,8 @@ function Scanner.Evaluate(results, settings)
                 -- Now comes from the hourly price file. When the cheapest
                 -- price or the number listed differs from the file's, the
                 -- listings have moved since and Now may be out of date.
-                local record = deal.now and ns.Data.Get(key.itemID)
+                local record = deal.now and not live and ns.Data.Get(key.itemID)
+                if live then deal.checkedNow = true end
                 if record and (row.minPrice ~= record.min
                     or (row.totalQuantity and row.totalQuantity ~= record.quantity)) then
                     deal.stale = true

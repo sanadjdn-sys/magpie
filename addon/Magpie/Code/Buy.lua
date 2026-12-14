@@ -72,8 +72,39 @@ function Buy.TurnedDown(key, minPrice, listed)
     return true
 end
 
+-- The live Now each Check found, kept until the player logs out or
+-- reloads (Zach: checked prices should hold until relog). The next scans
+-- judge the item against it instead of the hourly price file's, so an item
+-- a Check showed has no margin stays out of the Deals list.
+--   now   the next listing up after the cheapest (nil: nothing else listed)
+--   best  the cheapest listing the Check saw
+local liveNow = {}
+
+local function rememberNow(deal, best, now)
+    if deal.kind == "shop" or type(deal.itemKey) ~= "table" or not best then return end
+    liveNow[keyText(deal.itemKey)] = { now = now, best = best, at = time() }
+    -- The row shows the live Now too, also when the Check turns it down.
+    if deal.kind == "market" then deal.now, deal.stale = now, nil end
+end
+
+-- The Now a Check found for this item this session, for a scan row whose
+-- cheapest listing is `minPrice`. A listing cheaper than the checked one
+-- pushes the checked one into second place, so that becomes Now. Returns
+-- a price, true when a Check found nothing else listed, or nil when the
+-- item has not been checked since login.
+function Buy.CheckedNow(key, minPrice)
+    local entry = key and liveNow[keyText(key)]
+    if not entry then return nil end
+    local now = entry.now
+    if minPrice and minPrice < entry.best then
+        now = now and math.min(now, entry.best) or entry.best
+    end
+    return now or true
+end
+
 function Buy.ForgetChecks()
     local count = 0
+    for key in pairs(liveNow) do liveNow[key] = nil end
     for key in pairs(checkedStore()) do
         checkedStore()[key] = nil
         count = count + 1
@@ -208,6 +239,7 @@ local function onItemResults(itemKey)
         end
     end
     if not best then return dud(deal, "no buyout listed any more") end
+    rememberNow(deal, best.unit, second)
     -- Shopping: the cheapest listing is taken as long as it is within the
     -- player's own price, whatever the usual price is.
     if deal.kind == "shop" then
@@ -262,7 +294,7 @@ local function onCommodityResults(itemID)
     end
     local okN, count = api("GetNumCommoditySearchResults", itemID)
     deal.topShare = ns.Risk.TopShare(rows("GetCommoditySearchResultInfo", itemID, okN and count or 0))
-    local quantity, total = 0, 0
+    local quantity, total, cheapest = 0, 0, nil
     local left, leftUnits = {}, 0 -- what stays listed after the purchase: { price, units }
     local taking = true
     for index = 1, (okN and count or 0) do
@@ -280,6 +312,7 @@ local function onCommodityResults(itemID)
                 else
                     quantity = quantity + take
                     total = total + take * row.unitPrice
+                    cheapest = cheapest or row.unitPrice
                 end
             end
             local stays = (row.quantity or 0) - take
@@ -311,6 +344,7 @@ local function onCommodityResults(itemID)
             rival = row[1]
             if units >= quantity then break end
         end
+        rememberNow(deal, cheapest, rival)
         profit = resale(deal, rival, total / quantity, quantity, settings)
         if not profit then
             if rival and rival - 1 < deal.reference then

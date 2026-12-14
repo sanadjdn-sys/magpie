@@ -523,6 +523,31 @@ def test_going(files):
     assert [d.itemID for d in ns.Deals.FromPriceFile().values()] == [1, 3, 4, 2, 10], \
         [d.itemID for d in ns.Deals.FromPriceFile().values()]
 
+    # A Check's live Now is kept until relog: later scans judge the item by
+    # it, not by the price file's, so an item with no margin stays out.
+    ns.settings.sellMode = "quick"
+    row1 = lua.eval("""{ { itemKey = { itemID = 1, itemLevel = 1, itemSuffix = 0 }, minPrice = 50000, totalQuantity = 35 } }""")
+    one = list(ns.Scanner.Evaluate(row1)[0].values())[0]
+    assert one.now == 113000
+    lua.execute("ah.items[1] = { { auctionID = 7, buyoutAmount = 50000, quantity = 1 }, { auctionID = 8, buyoutAmount = 52000, quantity = 3 } }")
+    ns.Buy.Check(one)
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", one.itemKey)
+    assert one.stage == "failed" and one.now == 52000, (one.stage, one.note, one.now)
+    assert ns.Buy.CheckedNow(one.itemKey, 50000) == 52000
+    # A new cheaper listing undoes the 3-hour turn-down, but the checked
+    # listing is now the one to sell under, so it still has no margin.
+    row1[1].minPrice = 49000
+    assert ns.Buy.CheckedNow(one.itemKey, 49000) == 50000
+    assert list(ns.Scanner.Evaluate(row1)[0].values()) == []
+    # Holding still pays at the 5-day average: shown, with the checked Now.
+    ns.settings.sellMode = "both"
+    kept = list(ns.Scanner.Evaluate(row1)[0].values())[0]
+    assert kept.now == 50000 and kept.checkedNow and not kept.stale
+    # Gone after a reload, like any other Lua state; /magpie recheck clears it too.
+    g.slash("recheck")
+    assert ns.Buy.CheckedNow(one.itemKey, 49000) is None
+    ns.Buy.Reset()
+
 
 def test_auto_scan(files):
     """The auto-scan setting: paced, quiet, and only while the Deals tab is up."""

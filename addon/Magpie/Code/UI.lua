@@ -616,6 +616,10 @@ local function showTooltip(row)
             GameTooltip:AddLine(("Now comes from the price file, %s old, and the listings have changed since. Press Check for the live price."):format(
                 ns.Data.AgeText()), 0.6, 0.6, 0.6, true)
         end
+        if mode == "deals" and row.deal.checkedNow and not row.deal.rivals then
+            GameTooltip:AddLine("Now is the live price your last Check found. It is kept until you log out or reload.",
+                0.6, 0.6, 0.6, true)
+        end
         if mode == "deals" and row.deal.kind == "market" and row.deal.offNow then
             local offAvg = row.deal.offAvg or row.deal.discount
             GameTooltip:AddLine(("%d%% under the other listings, %d%% under the 5-day average."):format(
