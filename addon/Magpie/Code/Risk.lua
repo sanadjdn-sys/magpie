@@ -43,7 +43,12 @@ function Risk.Flags(itemID, deal)
     local flags = {}
     local sold = deal and deal.sold
     if sold == nil then sold = ns.Data.SoldPerDay(itemID) end
-    if sold and sold < Risk.THIN_SALES then
+    local least = ns.settings and ns.settings.minSalesPerDay
+    if sold and least and sold < least then
+        flags[#flags + 1] = { key = "slow", word = "slow seller",
+            text = ("Slow seller: about %.1f sell a day, under your %s a day setting. It may sit for days."):format(
+                sold, tostring(least)) }
+    elseif sold and sold < Risk.THIN_SALES then
         flags[#flags + 1] = { key = "thin", word = "thin",
             text = ("Thin market: about %.1f sell a day, so it may take a while to sell."):format(sold) }
     end

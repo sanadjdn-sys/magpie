@@ -17,7 +17,7 @@ local state = {
     deals = {},       -- result of the last finished scan
     scannedAt = nil,  -- time() of the last finished scan
     seen = 0,         -- item rows in the last finished scan
-    slow = 0,         -- cheap items the last scan left out for selling too slowly
+    slow = 0,         -- deals in the last scan flagged as slow sellers
 }
 
 local listeners = {}
@@ -117,7 +117,6 @@ function Scanner.Evaluate(results, settings)
             local deal, reason = ns.Deals.Evaluate(key.itemID, row.minPrice, 1, vendor, settings,
                 key.itemSuffix, live)
             if not deal then deal = bulkDeal(row, vendor, settings, live) end
-            if not deal and reason == "sells too slowly" then slow = slow + 1 end
             -- Junk is only worth flagging when a vendor pays more for it.
             local settings = settings or ns.settings
             if deal and deal.kind == "market" and settings.skipJunk and Scanner.IsJunk(key.itemID, key) then
@@ -159,6 +158,7 @@ function Scanner.Evaluate(results, settings)
                 -- the price file knew this exact version.
                 deal.variants = deal.exact and 1 or variants[key.itemID]
                 deal.stage = "found"
+                if deal.slow then slow = slow + 1 end
                 deals[#deals + 1] = deal
             end
         end
@@ -224,7 +224,7 @@ local function finish(reason)
         ns.Print(("scan finished: %d items in %.0f s, %d deals."):format(
             #results, now() - run.started, #state.deals))
         if state.slow > 0 then
-            ns.Print(("%d cheap items left out because they rarely sell (under %s a day)."):format(
+            ns.Print(("%d of them are slow sellers (under %s sold a day), flagged in the list."):format(
                 state.slow, tostring(ns.settings.minSalesPerDay)))
         end
         if Scanner.Checked() > 0 then

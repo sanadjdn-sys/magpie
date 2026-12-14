@@ -804,6 +804,12 @@ def test_risk_and_undercuts(files):
     risk = ns.Risk
 
     # Thin and swinging markets, from the price file.
+    # Under the fewest-sales setting it is a slow seller; over it but under
+    # 2 a day it is thin.
+    flags = [f.key for f in risk.Flags(2589).values()]
+    assert flags == ["slow", "swings"], flags
+    assert risk.Tag(risk.Flags(2589)) == " |cffffa040slow seller, swings|r"
+    ns.settings.minSalesPerDay = 0
     flags = [f.key for f in risk.Flags(2589).values()]
     assert flags == ["thin", "swings"], flags
     assert list(risk.Flags(1210).values()) == [], "steady and busy: no flags"
@@ -1049,13 +1055,17 @@ def test_versions_and_sales(files):
     assert ns.Data.Get(9000, 0).marketValue == 50000
     assert ns.Data.SoldPerDay(9000) == 0.2 and ns.Data.SoldPerDay(2589) == 50 and ns.Data.HasSales()
 
-    # 9000 sells once every five days: too slow by default.
-    assert ns.Deals.Evaluate(9000, 30000, 1)[1] == "sells too slowly"
-    assert ns.Deals.Evaluate(818, 60000, 1)[1] == "sells too slowly", "measured, and nothing sold"
+    # 9000 sells once every five days: too slow by default, so shown but
+    # flagged as a slow seller (Zach: flag them, do not leave them out).
+    slowDeal = ns.Deals.Evaluate(9000, 30000, 1)
+    assert slowDeal.slow and "slow seller" in ns.Risk.Tag(ns.Risk.Flags(9000, slowDeal))
+    assert "slow seller" in ns.UI.Cells(slowDeal).name
+    assert ns.Deals.Evaluate(818, 60000, 1).slow, "measured, and nothing sold"
     g.slash("set sales 0.1")
     assert "sales is now 0.1" in g.output()
     blended = ns.Deals.Evaluate(9000, 30000, 1)
     assert blended.profit == 47500 - 30000 and blended.sold == 0.2 and not blended.exact
+    assert not blended.slow and "slow seller" not in ns.Risk.Tag(ns.Risk.Flags(9000, blended))
     assert "sells 0.2 a day" in ns.UI.RowText(blended)
 
     # The same listing judged as each version: a bargain as 501, overpriced as 502.
@@ -1082,9 +1092,10 @@ def test_versions_and_sales(files):
     g.slash("set defaults")
     assert g.MagpieDB.settings.minSalesPerDay == 0.3
 
-    # Slow sellers are left out by the scan, which counts the cheap ones it dropped.
+    # Slow sellers stay in the scan's deals, flagged and counted.
     found, slow = ns.Scanner.Evaluate(g.rows)
-    assert len(list(found.values())) == 0 and slow == 2, "502 was not cheap, so it is not counted"
+    found = list(found.values())
+    assert len(found) == 2 and all(d.slow for d in found) and slow == 2, "502 was not cheap, so it is not in"
 
 
 def test_selling(files):
