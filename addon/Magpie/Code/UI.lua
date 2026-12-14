@@ -375,7 +375,7 @@ function UI.AutoScan()
     -- the floating window waits for it. (The page stays "visible" under the
     -- docked window after a row click, which held the auto-scan back for good.)
     if not docked and UI.GameBuyPageShown() then return false end
-    ns.Buy.Reset()
+    ns.Buy.Reset(true)
     return (ns.Scanner.Start(true))
 end
 
