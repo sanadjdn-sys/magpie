@@ -169,6 +169,7 @@ function Scanner.Evaluate(results, settings)
         end
     end
     state.checked = checked
+    if ns.Buy.Carry then ns.Buy.Carry(deals) end
     return ns.Deals.Sort(deals), slow
 end
 

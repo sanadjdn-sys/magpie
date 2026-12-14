@@ -543,6 +543,13 @@ def test_going(files):
     ns.settings.sellMode = "both"
     kept = list(ns.Scanner.Evaluate(row1)[0].values())[0]
     assert kept.now == 50000 and kept.checkedNow and not kept.stale
+    # Checking that row again still ends at its Buy button.
+    lua.execute("ah.items[1] = { { auctionID = 9, buyoutAmount = 49000, quantity = 1 }, { auctionID = 7, buyoutAmount = 50000, quantity = 1 } }")
+    assert ns.UI.Click(kept) is True
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", kept.itemKey)
+    assert kept.stage == "ready" and ns.UI.ButtonLabel(kept).startswith("Buy"), (kept.stage, kept.note)
+    assert ns.UI.Click(kept) is True and kept.stage == "sent"
+    ns.Buy.Reset()
     # Gone after a reload, like any other Lua state; /magpie recheck clears it too.
     g.slash("recheck")
     assert ns.Buy.CheckedNow(one.itemKey, 49000) is None
@@ -609,7 +616,19 @@ def test_auto_scan(files):
     lua.execute(f"clock = clock + {int(ns.Buy.HOLD_SECONDS) - 1}")
     assert ns.UI.AutoScan() is False
     lua.execute("clock = clock + 1")
-    assert ns.UI.AutoScan() is True and ns.Buy.Active() is None, "auto-scan carries on after Check"
+    assert ns.UI.AutoScan() is True, "auto-scan carries on after Check"
+    # ... and the checked deal keeps its Buy button through it (Zach).
+    same = lua.eval("function(a, b) return rawequal(a, b) end")
+    assert same(ns.Buy.Active(), deal) and ns.UI.ButtonLabel(deal).startswith("Buy")
+    finish()
+    assert same(ns.Scanner.Deals()[1], deal), "the new list keeps the checked row"
+    assert ns.UI.ButtonLabel(ns.Scanner.Deals()[1]).startswith("Buy")
+    assert ns.UI.Click(deal) is True and deal.stage == "sent" and count("PlaceBid") == 1
+    g.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 5)
+    assert ns.Buy.Active() is None and not any(same(d, deal) for d in ns.Scanner.Deals().values())
+    lua.execute("ah.items[2589] = { { auctionID = 6, buyoutAmount = 40000, quantity = 1 } }")
+    lua.execute("clock = clock + 600")
+    assert ns.UI.AutoScan() is True
     finish()
     # Right after a scan, a Check makes the next one come 10 s after the
     # click, not after the usual pause between scans.
@@ -621,7 +640,8 @@ def test_auto_scan(files):
     lua.execute("clock = clock + 1")
     assert ns.UI.AutoScan() is True, "10 seconds after the click"
     finish()
-    assert ns.Buy.Purchase(deal)[0] is False, "the old row cannot be bought without a new check"
+    assert ns.Buy.Purchase(deal) is True, "the checked row can still be bought after an auto-scan"
+    ns.Buy.Reset()
     # Not while the game's own buy page is open: its listings would be replaced.
     lua.execute(f"clock = clock + 600")
     lua.execute("AuctionHouseFrame = AuctionHouseFrame or {}; AuctionHouseFrame.ItemBuyFrame = { IsVisible = function() return true end }")
@@ -644,10 +664,10 @@ def test_auto_scan(files):
     ns.UI.Toggle()
     assert not ns.UI.IsShown() and ns.UI.AutoScan() is False
     ns.UI.Toggle()
-    assert ns.Scanner.IsScanning() and count("SendBrowseQuery") == 6, "showing the window scans when due"
+    assert ns.Scanner.IsScanning() and count("SendBrowseQuery") == 7, "showing the window scans when due"
     g.fire("AUCTION_HOUSE_CLOSED")
     lua.execute("clock = clock + 600")
-    assert ns.UI.AutoScan() is False and count("SendBrowseQuery") == 6
+    assert ns.UI.AutoScan() is False and count("SendBrowseQuery") == 7
 
     # Another window's search during a scan: the scan is dropped and the
     # deals from the last full scan stay up.
@@ -1100,6 +1120,14 @@ def test_versions_and_sales(files):
     found, slow = ns.Scanner.Evaluate(g.rows)
     found = list(found.values())
     assert len(found) == 2 and all(d.slow for d in found) and slow == 2
+    # A slow seller shown that way still checks through to Buy.
+    g.fire("AUCTION_HOUSE_SHOW")
+    lua.execute("ah.items[9000] = { { auctionID = 31, buyoutAmount = 30000, quantity = 1 } }")
+    slowRow = found[0]
+    assert ns.UI.Click(slowRow) is True
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", slowRow.itemKey)
+    assert slowRow.stage == "ready" and ns.UI.ButtonLabel(slowRow).startswith("Buy"), (slowRow.stage, slowRow.note)
+    ns.Buy.Reset()
     g.MagpieDB.settings.skipSlow = True
 
 

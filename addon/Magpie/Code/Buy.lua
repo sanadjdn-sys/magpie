@@ -421,7 +421,10 @@ local function bought(deal)
 end
 
 -- Called when the auction house closes or a new scan replaces the list.
-function Buy.Reset()
+-- `keepReady`: an auto-scan leaves a checked deal waiting for its Buy
+-- click alone, so its Buy button stays (Zach: Check must end at Buy).
+function Buy.Reset(keepReady)
+    if keepReady and active and active.stage == "ready" then return end
     if active and (active.stage == "quoting" or active.stage == "confirm") then
         api("CancelCommoditiesPurchase")
     end
@@ -429,6 +432,19 @@ function Buy.Reset()
 end
 
 function Buy.Active() return active end
+
+-- A new scan's list keeps the checked deal waiting for its Buy click in
+-- place of the fresh row for the same item, so the Buy button survives.
+function Buy.Carry(deals)
+    if not active or active.stage ~= "ready" or active.kind == "shop" then return deals end
+    for index, deal in ipairs(deals) do
+        if deal ~= active and deal.itemID == active.itemID and sameKey(deal.itemKey, active.itemKey) then
+            deals[index] = active
+            return deals
+        end
+    end
+    return deals
+end
 
 -- Whether the auto-scan should wait: a deal is being looked up, has been
 -- looked up and waits for its Buy click, or is being bought. A fresh scan
