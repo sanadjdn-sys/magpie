@@ -187,7 +187,7 @@ end
 local PAGES = {
     { title = "Finding deals", sub = "What counts as a deal when Magpie scans.",
       options = { "discount", "profit", "spend", "sales" }, sellMode = true,
-      toggles = { "skipJunk", "skipRandomStats" } },
+      toggles = { "skipSlow", "skipJunk", "skipRandomStats" } },
     { title = "Selling", sub = "How Magpie prices what you hand to the Sell page.",
       options = { "length", "undercut" } },
     { title = "Scanning & alerts", sub = "How Magpie tells you about deals and undercuts.",
@@ -202,6 +202,7 @@ Settings.PAGES = PAGES
 -- A shorter name for a setting than the one chat uses, and one line on
 -- what it does.
 local TITLES = {
+    skipSlow = "Leave out slow sellers",
     skipJunk = "Leave out junk", skipRandomStats = "Leave out random-stat gear",
     autoScan = "Keep scanning", undercutAlerts = "Undercut alerts",
     showWithAuctionHouse = "Open with the auction house",
@@ -213,7 +214,8 @@ local HELP = {
     discount = "How far below the usual price an auction must be.",
     profit = "Leave out deals that would make less than this.",
     spend = "Never flag a purchase bigger than this.",
-    sales = "Flag items that sell slower than this as slow sellers.",
+    sales = "Items that sell slower than this are slow sellers.",
+    skipSlow = "Off: slow sellers show, tagged \"slow seller\".",
     length = "How long your auctions run.",
     undercut = "How far under the lowest listing you post. 0 is one coin.",
     skipJunk = "Grey items and white weapons and armour.",

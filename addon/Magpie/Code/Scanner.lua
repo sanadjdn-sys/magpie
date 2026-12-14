@@ -17,7 +17,7 @@ local state = {
     deals = {},       -- result of the last finished scan
     scannedAt = nil,  -- time() of the last finished scan
     seen = 0,         -- item rows in the last finished scan
-    slow = 0,         -- deals in the last scan flagged as slow sellers
+    slow = 0,         -- slow sellers in the last scan: left out, or tagged when shown
 }
 
 local listeners = {}
@@ -119,6 +119,12 @@ function Scanner.Evaluate(results, settings)
             if not deal then deal = bulkDeal(row, vendor, settings, live) end
             -- Junk is only worth flagging when a vendor pays more for it.
             local settings = settings or ns.settings
+            -- Selling under the fewest-sales setting: left out and counted,
+            -- or shown tagged "slow seller" when the player turned that off.
+            if deal and deal.slow then
+                slow = slow + 1
+                if settings.skipSlow ~= false then deal = nil end
+            end
             if deal and deal.kind == "market" and settings.skipJunk and Scanner.IsJunk(key.itemID, key) then
                 deal = nil
             end
@@ -158,7 +164,6 @@ function Scanner.Evaluate(results, settings)
                 -- the price file knew this exact version.
                 deal.variants = deal.exact and 1 or variants[key.itemID]
                 deal.stage = "found"
-                if deal.slow then slow = slow + 1 end
                 deals[#deals + 1] = deal
             end
         end
@@ -224,7 +229,9 @@ local function finish(reason)
         ns.Print(("scan finished: %d items in %.0f s, %d deals."):format(
             #results, now() - run.started, #state.deals))
         if state.slow > 0 then
-            ns.Print(("%d of them are slow sellers (under %s sold a day), flagged in the list."):format(
+            ns.Print((ns.settings.skipSlow ~= false
+                and "%d cheap items left out because they rarely sell (under %s a day)."
+                or "%d slow sellers (under %s sold a day) shown, tagged in the list."):format(
                 state.slow, tostring(ns.settings.minSalesPerDay)))
         end
         if Scanner.Checked() > 0 then
