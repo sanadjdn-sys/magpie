@@ -105,8 +105,9 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
     if sellMode == "quick" then best = quick elseif sellMode == "hold" then best = hold end
     local quickOnly = not (cheapHold and hold >= settings.minProfit)
 
-    -- Cheap, but hardly anyone buys it: left out, and counted by the scan.
-    if sold and sold < settings.minSalesPerDay then return nil, "sells too slowly" end
+    -- Cheap, but hardly anyone buys it: still shown, flagged as a slow
+    -- seller (Zach: flag them, do not leave them out).
+    local slow = sold and sold < settings.minSalesPerDay or nil
 
     -- Confidence grows with history and tops out at the 5 days the usual
     -- price is measured over.
@@ -117,6 +118,7 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
         quick = quick, hold = hold, offNow = now and 1 - unitPrice / now, offAvg = 1 - unitPrice / average,
         discount = math.max(0, 1 - ratio), days = record.days, hours = record.hours,
         score = best * confidence, sold = sold, exact = record.exact, quickOnly = quickOnly or nil,
+        slow = slow,
     }
 end
 

@@ -565,7 +565,7 @@ function UI.StatusLine()
         return prices .. " Press Scan to look for deals."
     end
     local slow = scanner.Slow() > 0
-        and (" %d slow sellers left out."):format(scanner.Slow()) or ""
+        and (" %d slow sellers."):format(scanner.Slow()) or ""
     if scanner.Checked and scanner.Checked() > 0 then
         slow = slow .. (" %d checked, hidden."):format(scanner.Checked())
     end
