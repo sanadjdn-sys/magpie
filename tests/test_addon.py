@@ -1092,10 +1092,15 @@ def test_versions_and_sales(files):
     g.slash("set defaults")
     assert g.MagpieDB.settings.minSalesPerDay == 0.3
 
-    # Slow sellers stay in the scan's deals, flagged and counted.
+    # Slow sellers are left out by the scan by default, and counted.
+    found, slow = ns.Scanner.Evaluate(g.rows)
+    assert len(list(found.values())) == 0 and slow == 2, "502 was not cheap, so it is not counted"
+    # With that setting off they stay in, tagged "slow seller".
+    g.MagpieDB.settings.skipSlow = False
     found, slow = ns.Scanner.Evaluate(g.rows)
     found = list(found.values())
-    assert len(found) == 2 and all(d.slow for d in found) and slow == 2, "502 was not cheap, so it is not in"
+    assert len(found) == 2 and all(d.slow for d in found) and slow == 2
+    g.MagpieDB.settings.skipSlow = True
 
 
 def test_selling(files):

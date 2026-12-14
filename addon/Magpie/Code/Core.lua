@@ -6,14 +6,14 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.17.6"
+ns.version = "0.17.7"
 
 -- All prices are in copper.
 ns.defaults = {
     house = 114,             -- auction house id from the price file (114: EU Normal Horde)
     maxPriceRatio = 0.60,    -- flag when price is at or below this share of market value
     minProfit = 10000,       -- per auction, after the cut and deposit (1g)
-    minSalesPerDay = 0.3,    -- flag items selling slower than this as slow sellers, once sell speed is known
+    minSalesPerDay = 0.3,    -- items selling slower than this are slow sellers, once sell speed is known
     minHours = 6,            -- price snapshots needed before an item is judged at all (fixed)
     auctionCut = 0.05,       -- share the auction house keeps on a sale
     depositPerUnit = 0,      -- listing deposit to subtract, per unit
@@ -23,6 +23,7 @@ ns.defaults = {
     showWithAuctionHouse = true, -- open the deals window with the auction house
     dockInAuctionHouse = true,   -- sit inside the auction house window instead of floating
     skipJunk = true,         -- leave out grey items and white weapons and armour
+    skipSlow = true,         -- leave out items under minSalesPerDay; off: show them tagged "slow seller"
     skipRandomStats = true,  -- leave out gear whose stats differ from one listing to the next
     dealSound = true,        -- play a sound when a scan finds deals
     autoScan = false,        -- keep scanning while the Deals tab is open
@@ -62,7 +63,7 @@ ns.Options = {
       show = function(v) return ns.GoldText(v) end },
     { name = "sales", key = "minSalesPerDay", low = 0, high = 50, step = 0.1, slider = true,
       label = "Fewest sales a day",
-      help = "flag items that sell fewer than this many a day on your auction house as slow sellers, once sell speed is known",
+      help = "items that sell fewer than this many a day on your auction house count as slow sellers, once sell speed is known",
       store = function(v) return math.floor(v * 10 + 0.5) / 10 end,
       read = function(v) return v end,
       show = function(v) return ("%.1f"):format(v) end },
@@ -86,6 +87,7 @@ ns.Toggles = {
     { key = "dockInAuctionHouse", label = "Sit inside the auction house window" },
     { key = "skipJunk", label = "Leave out grey items and white weapons/armour" },
     { key = "skipRandomStats", label = "Leave out gear with random stats" },
+    { key = "skipSlow", label = "Leave out slow sellers (under the fewest sales a day)" },
     { key = "autoScan", label = "Keep scanning while the Deals tab is open" },
     { key = "dealSound", label = "Sound when a scan finds deals" },
     { key = "dealFlash", label = "Screen flash when a scan finds deals" },
