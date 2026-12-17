@@ -89,6 +89,16 @@ up whatever arrived. `Remove auto-update.bat` undoes it, and on macOS
 `update-prices.command` does one update when run. An addon cannot download
 anything itself, which is why this runs outside the game.
 
+Several PCs, one WoW account: the game keeps add-on data only on the PC
+(`WTF\Account\<account>\SavedVariables\Magpie.lua`) and never uploads it, so
+profit, lists and settings would differ per PC. Run `Set up sync.bat` once on
+each PC (game closed, start with the PC whose history to keep) and pick a
+cloud folder such as OneDrive or Dropbox. Each update then runs
+`Code\Sync.ps1`, which copies `Magpie.lua` whole to or from
+`<cloud>\Magpie sync\<account>`, newest copy wins. It never reads the file,
+and skips while the game runs. Quit and double-click "Update Magpie" before
+switching PCs. Delete `Sync folder.txt` to stop. Windows only.
+
 An installed Magpie folder holds only the update scripts and `Magpie.toc`
 at the top (the game needs that file there). The addon's code is in `Code`,
 the price file and recipe list in `Data`, and the icons in `Media`.

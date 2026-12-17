@@ -17,7 +17,7 @@ mkdir "%TMPD%" 2>nul
 curl -fsSL -o "%TMPD%\release.zip" "https://github.com/%REPO%/archive/refs/heads/release.zip" 2>nul
 if exist "%TMPD%\release.zip" tar -xf "%TMPD%\release.zip" -C "%TMPD%" 2>nul
 if exist "%NEW%\Code\Magpie.toc" (
-  robocopy "%NEW%\Code" Code *.lua *.vbs /NJH /NJS /NFL /NDL /NP >nul
+  robocopy "%NEW%\Code" Code *.lua *.vbs *.ps1 /NJH /NJS /NFL /NDL /NP >nul
   robocopy "%NEW%\Data" Data *.lua /XF AppData.lua /NJH /NJS /NFL /NDL /NP >nul
   robocopy "%NEW%\Media" Media /NJH /NJS /NFL /NDL /NP >nul
   rem Keep the prices an older, untidy install already had, then clear its loose files.
@@ -27,6 +27,11 @@ if exist "%NEW%\Code\Magpie.toc" (
   del /q *.lua *.tga *.ico 2>nul
 )
 if exist "%NEW%\Code\Magpie.toc" (echo Addon files are up to date.) else (echo Could not check for a new addon version. Carrying on with prices.)
+
+rem --- Saved data, kept the same on each PC through a cloud folder. ---
+rem Only once "Set up sync.bat" has been run. It copies Magpie.lua as a whole
+rem and does nothing while the game is running.
+if exist "Sync folder.txt" if exist "Code\Sync.ps1" powershell -NoProfile -ExecutionPolicy Bypass -File "Code\Sync.ps1" -AddonDir "%CD%"
 
 rem --- Price file, from the data branch. ---
 if not exist Data mkdir Data

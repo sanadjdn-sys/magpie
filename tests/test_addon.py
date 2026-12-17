@@ -145,6 +145,56 @@ def load_addon(lua, toc_files):
 KEEP_DEFAULTS = False
 
 
+def test_sync():
+    """Cloud-folder sync ships in the zip, is fetched and called by the updater,
+    and copies Magpie.lua whole, newest wins, never while the game runs."""
+    import os, shutil, subprocess, sys, tempfile, time
+    ROOT_DIR = str(ROOT)
+    sys.path.insert(0, os.path.join(ROOT_DIR, "tools"))
+    import package
+    names = [name for name, _ in package.files()]
+    assert "Magpie/Code/Sync.ps1" in names and "Magpie/Set up sync.bat" in names
+    addon = os.path.join(ROOT_DIR, "addon", "Magpie")
+    updater = open(os.path.join(addon, "Update prices.bat"), newline="").read()
+    assert "*.lua *.vbs *.ps1" in updater and "Code\\Sync.ps1" in updater
+    assert updater.index("Sync.ps1\" -AddonDir") < updater.index("rem --- Price file")
+    for name in ("Set up sync.bat", "Update prices.bat"):
+        text = open(os.path.join(addon, name), newline="").read()
+        assert text.count("\r\n") == text.count("\n"), name + " needs CRLF"
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        print("  (pwsh not installed: Sync.ps1 run skipped)")
+        return
+    script = os.path.join(addon, "Code", "Sync.ps1")
+    with tempfile.TemporaryDirectory() as root:
+        def pc(name, text, age=0):
+            folder = os.path.join(root, name, "game", "Interface", "AddOns", "Magpie")
+            saved = os.path.join(root, name, "game", "WTF", "Account", "ACC", "SavedVariables")
+            os.makedirs(folder), os.makedirs(saved)
+            with open(os.path.join(folder, "Sync folder.txt"), "w") as f:
+                f.write(os.path.join(root, "cloud") + "\n")
+            path = os.path.join(saved, "Magpie.lua")
+            with open(path, "w") as f:
+                f.write(text)
+            os.utime(path, (time.time() - age, time.time() - age))
+            return folder, path
+        os.makedirs(os.path.join(root, "cloud"))
+        one, one_file = pc("one", "one", age=120)
+        two, two_file = pc("two", "two", age=60)
+        run = lambda folder, *extra: subprocess.run(
+            [pwsh, "-NoProfile", "-File", script, "-AddonDir", folder, *extra],
+            check=True, capture_output=True, text=True).stdout
+        run(one, "-PreferCloud")
+        run(two, "-PreferCloud")  # first setup on a second PC: the cloud copy wins
+        assert open(two_file).read() == "one" and open(two_file + ".before-sync").read() == "two"
+        with open(two_file, "w") as f:
+            f.write("two played")
+        run(two)
+        run(one)
+        assert open(one_file).read() == "two played"
+        assert run(one) == ""  # nothing to do once equal
+
+
 def test_defaults(files):
     """The shipped history setting, and the one-time move of an old saved 12."""
     global KEEP_DEFAULTS
@@ -2326,6 +2376,7 @@ def main():
     test_redesign(files)
     test_shop_and_auctions(files)
     test_defaults(files)
+    test_sync()
     print("magpie addon: all checks passed")
 
 
