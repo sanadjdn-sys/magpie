@@ -21,6 +21,7 @@ function GetMoney() return money end
 Enum = { AuctionHouseSortOrder = { Buyout = 4 } }
 C_Timer = { After = function(_, fn) if runTimers then fn() end end }
 function hooksecurefunc(owner, name, after)
+    if type(owner) == "string" then owner, name, after = _G, owner, name end
     local original = owner[name]
     owner[name] = function(...)
         local a, b, c = original(...)
@@ -111,6 +112,18 @@ function calls(name)
     for _, c in ipairs(ah.calls) do if c.name == name then out[#out + 1] = c end end
     return out
 end
+-- A fake mailbox: inbox[i] = { kind, name, bid, deposit, cut, count }.
+inbox = {}
+function GetInboxInvoiceInfo(i)
+    local m = inbox[i]
+    if m then return m.kind, m.name, "Buyer", m.bid, m.bid, m.deposit, m.cut, 0, 0, m.count end
+end
+function GetInboxHeaderInfo(i)
+    local m = inbox[i]
+    if m then return nil, nil, "Auction House", "Auction successful: " .. m.name, m.bid + m.deposit - m.cut, 0, 30 end
+end
+function TakeInboxMoney(i) end
+function AutoLootMailItem(i) end
 ns = {}
 """
 
@@ -143,6 +156,56 @@ def load_addon(lua, toc_files):
 
 
 KEEP_DEFAULTS = False
+
+
+def test_sync():
+    """Cloud-folder sync ships in the zip, is fetched and called by the updater,
+    and copies Magpie.lua whole, newest wins, never while the game runs."""
+    import os, shutil, subprocess, sys, tempfile, time
+    ROOT_DIR = str(ROOT)
+    sys.path.insert(0, os.path.join(ROOT_DIR, "tools"))
+    import package
+    names = [name for name, _ in package.files()]
+    assert "Magpie/Code/Sync.ps1" in names and "Magpie/Set up sync.bat" in names
+    addon = os.path.join(ROOT_DIR, "addon", "Magpie")
+    updater = open(os.path.join(addon, "Update prices.bat"), newline="").read()
+    assert "*.lua *.vbs *.ps1" in updater and "Code\\Sync.ps1" in updater
+    assert updater.index("Sync.ps1\" -AddonDir") < updater.index("rem --- Price file")
+    for name in ("Set up sync.bat", "Update prices.bat"):
+        text = open(os.path.join(addon, name), newline="").read()
+        assert text.count("\r\n") == text.count("\n"), name + " needs CRLF"
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        print("  (pwsh not installed: Sync.ps1 run skipped)")
+        return
+    script = os.path.join(addon, "Code", "Sync.ps1")
+    with tempfile.TemporaryDirectory() as root:
+        def pc(name, text, age=0):
+            folder = os.path.join(root, name, "game", "Interface", "AddOns", "Magpie")
+            saved = os.path.join(root, name, "game", "WTF", "Account", "ACC", "SavedVariables")
+            os.makedirs(folder), os.makedirs(saved)
+            with open(os.path.join(folder, "Sync folder.txt"), "w") as f:
+                f.write(os.path.join(root, "cloud") + "\n")
+            path = os.path.join(saved, "Magpie.lua")
+            with open(path, "w") as f:
+                f.write(text)
+            os.utime(path, (time.time() - age, time.time() - age))
+            return folder, path
+        os.makedirs(os.path.join(root, "cloud"))
+        one, one_file = pc("one", "one", age=120)
+        two, two_file = pc("two", "two", age=60)
+        run = lambda folder, *extra: subprocess.run(
+            [pwsh, "-NoProfile", "-File", script, "-AddonDir", folder, *extra],
+            check=True, capture_output=True, text=True).stdout
+        run(one, "-PreferCloud")
+        run(two, "-PreferCloud")  # first setup on a second PC: the cloud copy wins
+        assert open(two_file).read() == "one" and open(two_file + ".before-sync").read() == "two"
+        with open(two_file, "w") as f:
+            f.write("two played")
+        run(two)
+        run(one)
+        assert open(one_file).read() == "two played"
+        assert run(one) == ""  # nothing to do once equal
 
 
 def test_defaults(files):
@@ -1031,6 +1094,57 @@ def test_outside_purchases(files):
     ns.UI.Click(deal)
     g.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 41)
     assert [e.kind for e in ledger()] == ["outside", "outside", "market"]
+
+
+def test_mail_sales(files):
+    """Taking a sale's gold from the mailbox prints bought, sold and profit."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    g = lua.globals()
+    lua.execute(f"""MagpieAppData = {{ version = 2, generated = clock, region = "eu", houses = {{
+        [114] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}" }} }} }}""")
+    ns = load_addon(lua, files)
+    g.fire("ADDON_LOADED", "Magpie")
+    g.output()
+    sales = lambda: list((g.MagpieDB.sales or lua.table()).values())
+
+    # Bought 20 Linen Cloth for 1g, saw the auction sell for 2g.
+    ns.Ledger.BoughtOutside(2589, 20, 10000)
+    assert ns.Ledger.Sold(90, 2589, 20, 20000) is True
+    lua.execute('inbox[1] = { kind = "seller", name = "Linen Cloth", bid = 20000, deposit = 300, cut = 1000, count = 20 }')
+    g.TakeInboxMoney(1)
+    text = g.output()
+    assert "sold |Hitem:2589|h[Linen Cloth]|h x20" in text, text
+    assert "bought for 1g 00s 00c" in text and "sold for 2g 00s 00c (10s 00c each)" in text
+    assert "AH cut 10s 00c" in text and "profit |cff40e040+90s 00c|r" in text, text
+    assert len(sales()) == 1 and sales()[0].collected is True
+    # The same mail, taken by Open All right after, is not reported twice.
+    g.AutoLootMailItem(1)
+    assert g.output() == ""
+
+    # A sale Magpie never saw on the Auctions tab: recorded from the mail,
+    # cost matched to the purchase, and the later auction list adds nothing.
+    ns.Ledger.BoughtOutside(2589, 5, 2000)
+    lua.execute('inbox[2] = { kind = "seller", name = "Linen Cloth", bid = 2000, deposit = 0, cut = 0, count = 5 }')
+    g.TakeInboxMoney(2)
+    text = g.output()
+    assert "bought for 20s 00c" in text and "AH cut 1s 00c" in text and "profit |cffff6060-1s 00c|r" in text, text
+    assert len(sales()) == 2 and sales()[1].fromMail and sales()[1].cost == 2000
+    assert ns.Ledger.Sold(91, 2589, 5, 2000) is False and len(sales()) == 2
+
+    # No purchase on record: says so, with what came in after the cut.
+    lua.execute('inbox[3] = { kind = "seller", name = "Mystery Bar", bid = 50000, deposit = 0, cut = 2500 }')
+    g.TakeInboxMoney(3)
+    text = g.output()
+    assert "[Mystery Bar] x1" in text and "bought for: not recorded" in text and "4g 75s 00c after" in text, text
+
+    # Other mail (a pending invoice, a letter, an outbid) prints nothing.
+    lua.execute('inbox[4] = { kind = "seller_temp_invoice", name = "Linen Cloth", bid = 2000, deposit = 0, cut = 100 }')
+    g.TakeInboxMoney(4)
+    g.TakeInboxMoney(5)
+    g.TakeInboxMoney(None)
+    assert g.output() == ""
+    assert ns.Ledger.SalesSummary().flips == 2
 
 
 def test_item_names(files):
@@ -2318,6 +2432,7 @@ def main():
     test_risk_and_undercuts(files)
     test_fresh_prices(files)
     test_outside_purchases(files)
+    test_mail_sales(files)
     test_item_names(files)
     test_versions_and_sales(files)
     test_selling(files)
@@ -2326,6 +2441,7 @@ def main():
     test_redesign(files)
     test_shop_and_auctions(files)
     test_defaults(files)
+    test_sync()
     print("magpie addon: all checks passed")
 
 

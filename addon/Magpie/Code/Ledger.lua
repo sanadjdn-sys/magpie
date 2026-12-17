@@ -160,6 +160,16 @@ function Ledger.Sold(auctionID, itemID, quantity, gross)
     for index = #list, 1, -1 do
         if list[index].id == auctionID then return false end
     end
+    -- A sale first met as gold in the mailbox (see Ledger.Collected) is the
+    -- same sale, not a second one.
+    for index = #list, 1, -1 do
+        local entry = list[index]
+        if entry.fromMail and not entry.id and entry.itemID == itemID
+            and entry.quantity == (quantity or 1) and time() - entry.t < 3 * 86400 then
+            entry.id = auctionID
+            return false
+        end
+    end
     list[#list + 1] = {
         t = time(), id = auctionID, itemID = itemID, quantity = quantity or 1,
         net = math.floor(gross * (1 - ns.settings.auctionCut)),
@@ -167,6 +177,33 @@ function Ledger.Sold(auctionID, itemID, quantity, gross)
     }
     while #list > MAX_ENTRIES do table.remove(list, 1) end
     return true
+end
+
+-- Called when the gold from a sale is taken from the mailbox. Returns the
+-- sale's record, marked as collected: the one noted when the auction was
+-- seen sold, or, when Magpie never saw it sold, a new one made now.
+function Ledger.Collected(itemID, quantity, gross)
+    local list = sales()
+    local found
+    for _, entry in ipairs(list) do
+        if entry.itemID == itemID and not entry.collected
+            and (not quantity or entry.quantity == quantity) then
+            found = entry
+            break
+        end
+    end
+    if not found then
+        quantity = quantity or 1
+        found = {
+            t = time(), itemID = itemID, quantity = quantity, fromMail = true,
+            net = math.floor(gross * (1 - ns.settings.auctionCut)),
+            cost = takeCost(itemID, quantity),
+        }
+        list[#list + 1] = found
+        while #list > MAX_ENTRIES do table.remove(list, 1) end
+    end
+    found.collected = true
+    return found
 end
 
 -- Totals for sales seen in the last `seconds` (all of them when nil).
