@@ -299,7 +299,9 @@ def test_scan_and_buy(files):
     lua.execute("ah.browse[2].totalQuantity = 4")
     assert 818 not in ids(), "more listed at the same price changes nothing"
     lua.execute("ah.browse[2].minPrice = 59000")
-    assert 818 in ids(), "a cheaper listing shows it again"
+    assert 818 not in ids(), "a copper or two cheaper is not worth showing again (Zach)"
+    lua.execute("ah.browse[2].minPrice = 57000")
+    assert 818 in ids(), "a clearly cheaper listing shows it again"
     lua.execute("ah.browse[2].minPrice = 60000; ah.browse[2].totalQuantity = 1")
     ns.Buy.Check(first)
     g.fire("ITEM_SEARCH_RESULTS_UPDATED", first.itemKey)
@@ -600,14 +602,19 @@ def test_going(files):
     # A new cheaper listing undoes the 3-hour turn-down, but the checked
     # listing is now the one to sell under, so it still has no margin.
     row1[1].minPrice = 49000
-    assert ns.Buy.CheckedNow(one.itemKey, 49000) == 50000
+    assert list(ns.Scanner.Evaluate(row1)[0].values()) == [] , "2% cheaper: still turned down"
+    ns.settings.sellMode = "both"
+    assert list(ns.Scanner.Evaluate(row1)[0].values()) == [], "in any sell mode"
+    ns.settings.sellMode = "quick"
+    row1[1].minPrice = 47000
+    assert ns.Buy.CheckedNow(one.itemKey, 47000) == 50000
     assert list(ns.Scanner.Evaluate(row1)[0].values()) == []
     # Holding still pays at the 5-day average: shown, with the checked Now.
     ns.settings.sellMode = "both"
     kept = list(ns.Scanner.Evaluate(row1)[0].values())[0]
     assert kept.now == 50000 and kept.checkedNow and not kept.stale
     # Checking that row again still ends at its Buy button.
-    lua.execute("ah.items[1] = { { auctionID = 9, buyoutAmount = 49000, quantity = 1 }, { auctionID = 7, buyoutAmount = 50000, quantity = 1 } }")
+    lua.execute("ah.items[1] = { { auctionID = 9, buyoutAmount = 47000, quantity = 1 }, { auctionID = 7, buyoutAmount = 50000, quantity = 1 } }")
     assert ns.UI.Click(kept) is True
     g.fire("ITEM_SEARCH_RESULTS_UPDATED", kept.itemKey)
     assert kept.stage == "ready" and ns.UI.ButtonLabel(kept).startswith("Buy"), (kept.stage, kept.note)
@@ -991,6 +998,19 @@ def test_faster_scans(files):
     for number in range(1, ns.Settings.PageCount() + 1):
         assert -ns.Settings.PageBottom(number) <= room, (ns.Settings.PageTitle(number), ns.Settings.Height())
     assert ns.Settings.Height() >= 450
+    # A turned-down deal stays hidden through the small changes every scan
+    # sees, and shows again only for a clear one (Zach: Check did not hide).
+    lua.execute("MagpieDB.checked = { ['2589:1:0'] = { at = clock, price = 2000, listed = 900 } }")
+    key = lua.eval("{ itemID = 2589, itemLevel = 1, itemSuffix = 0 }")
+    down = ns.Buy.TurnedDown
+    assert down(key, 1999, 895), "a copper off and a few units sold"
+    assert down(key, 1950, 700), "under 5% cheaper, under a quarter fewer"
+    assert not down(key, 1900, 900), "5% cheaper"
+    lua.execute("MagpieDB.checked = { ['2589:1:0'] = { at = clock, price = 2000, listed = 900 } }")
+    assert not down(key, 2000, 675), "a quarter fewer listed"
+    lua.execute("MagpieDB.checked = { ['2589:1:0'] = { at = clock, price = 2000, listed = 3 } }")
+    assert not down(key, 2000, 2), "one fewer of a handful"
+    lua.execute("MagpieDB.checked = {}")
     print("faster scans: ok")
 
 
