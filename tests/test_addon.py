@@ -335,6 +335,12 @@ def test_scan_and_buy(files):
     # quick sale is negative kept coming back on the next scan) ...
     assert ns.settings.sellMode == "both"
     assert first.stage == "failed" and "selling now loses money" in first.note, first.note
+    # The turned-down row shows the live numbers together: Now, Off and
+    # Quick all from the Check (Zach: Now 3g beside a scan's Quick of 1g 75s).
+    assert first.now == 62000 and first.quick == int(61999 * 0.95) - 60000
+    assert first.hold == int(200000 * 0.95) - 60000
+    cells = ns.UI.Cells(first)
+    assert cells.quick.startswith("|cffff6060-") and cells.offNow == "3%", (cells.quick, cells.offNow)
     # ... and the next scans leave it out.
     assert 818 not in ids(), "hidden after the Check"
     lua.execute("MagpieDB.checked = {}")

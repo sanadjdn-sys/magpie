@@ -187,13 +187,21 @@ end
 -- listings left after buying. Quick: sold just under that. Hold: sold at
 -- the 5-day average. Returns the safer profit of the two, or nil when
 -- neither pays enough.
-local function resale(deal, rivalPrice, unit, quantity, settings)
+-- The row's Now, Off, Quick and Hold from what a Check found, so the row
+-- shows the live numbers whether the Check passes it or turns it down
+-- (Zach: a turned-down row showed the live Now beside the scan's Quick).
+local function measure(deal, rivalPrice, unit, quantity, settings)
     local average = deal.usual or deal.reference
     deal.now, deal.stale = rivalPrice, nil -- the live price replaces the price file's
     deal.hold = (ns.Deals.NetSale(average, settings) - unit) * quantity
     deal.quick = rivalPrice and (ns.Deals.NetSale(rivalPrice - 1, settings) - unit) * quantity or nil
     deal.offAvg = 1 - unit / average
     deal.offNow = rivalPrice and 1 - unit / rivalPrice or nil
+    return average
+end
+
+local function resale(deal, rivalPrice, unit, quantity, settings)
+    local average = measure(deal, rivalPrice, unit, quantity, settings)
     local sellMode = settings.sellMode or "both"
     -- Both ticked: a quick sale at a loss turns the deal down, even when
     -- holding would pay (Zach: Checked deals with a negative quick sale
@@ -268,7 +276,12 @@ local function onItemResults(itemKey)
     end
     local fresh, reason = ns.Deals.Evaluate(deal.itemID, best.unit, best.quantity,
         deal.kind == "vendor" and deal.reference or nil, nil, deal.itemKey.itemSuffix, second or true)
-    if not fresh then return dud(deal, "not a deal now (" .. tostring(reason) .. ")") end
+    if not fresh then
+        if deal.kind == "market" and (deal.usual or deal.reference) then
+            measure(deal, second, best.unit, best.quantity, ns.settings)
+        end
+        return dud(deal, "not a deal now (" .. tostring(reason) .. ")")
+    end
     if fresh.kind == "market" then
         -- The next listing up is what this one would have to be sold under.
         local profit = resale(deal, second, best.unit, best.quantity, ns.settings)
