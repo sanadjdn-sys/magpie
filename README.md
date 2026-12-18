@@ -216,9 +216,10 @@ Commands:
   from chat.
 - `/magpie deals` lists leads from the cloud price file alone, up to an hour old.
 - `/magpie price <item id or link>` shows an item's market value.
-- `/magpie set` shows the deal settings. `/magpie set discount 50`,
-  `set profit 2`, `set spend 100` and `set hours 24` change them, and
-  `/magpie set defaults` restores them.
+- `/magpie set` shows the deal settings. `/magpie set profit 2`,
+  `set spend 100` and `set sales 0.5` change them, and `/magpie set defaults`
+  restores them. A deal is anything that makes at least the smallest profit
+  after the 5% cut, within the spend cap; no discount is asked for.
 - `/magpie log` lists purchases made through Magpie with the gold spent and
   the profit to expect if each sells at its usual price. `/magpie log clear`
   empties it.

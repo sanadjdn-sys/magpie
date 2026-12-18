@@ -6,12 +6,11 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.17.17"
+ns.version = "0.17.18"
 
 -- All prices are in copper.
 ns.defaults = {
     house = 114,             -- auction house id from the price file (114: EU Normal Horde)
-    maxPriceRatio = 0.60,    -- flag when price is at or below this share of market value
     minProfit = 10000,       -- per auction, after the cut and deposit (1g)
     minSalesPerDay = 0.3,    -- items selling slower than this are slow sellers, once sell speed is known
     minHours = 6,            -- price snapshots needed before an item is judged at all (fixed)
@@ -44,12 +43,6 @@ ns.defaults = {
 -- the units the player types and sees; `store` turns those into the saved
 -- value and `read` turns it back.
 ns.Options = {
-    { name = "discount", key = "maxPriceRatio", low = 5, high = 95, step = 5,
-      label = "Discount needed",
-      help = "percent below market value needed to flag (40 means 40% off)",
-      store = function(v) return 1 - v / 100 end,
-      read = function(v) return math.floor((1 - v) * 100 + 0.5) end,
-      show = function(v) return ("%d%%"):format(math.floor((1 - v) * 100 + 0.5)) end },
     { name = "profit", key = "minProfit", low = 0, high = 100000, step = 0.5, money = true,
       label = "Smallest profit",
       help = "smallest profit worth flagging: 8 is 8g, and 8,50 or 8.50 or 8g50 or 8g 50s is 8g 50s",
@@ -201,6 +194,9 @@ function ns.InitSettings()
     -- price is the median of the last 5 days, and an item needs a few
     -- snapshots before it is judged at all. Older builds let it be changed.
     settings.minHours = nil
+    -- "Discount needed" is gone (Zach, 0.17.18): deals are judged by the
+    -- smallest profit and the spend cap alone.
+    settings.maxPriceRatio = nil
     MagpieDB.settingsVersion = 3
     for key, value in pairs(ns.defaults) do
         if settings[key] == nil then settings[key] = value end
