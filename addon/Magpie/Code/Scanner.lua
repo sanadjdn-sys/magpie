@@ -6,9 +6,15 @@
 -- the pace the game allows. Pages are never asked for any faster: the game
 -- sets the speed, and a scan that pushes gets its requests dropped.
 --
--- A scan the player started shows its deals as the pages come in, so the
--- first ones are up within seconds. The finished scan then judges every
--- row again, all together, and that list replaces the one built on the way.
+-- A scan shows its deals as the pages come in, so the first ones are up
+-- within seconds. A scan the player started shows only what it has found;
+-- an auto-scan adds what it finds to the list already up, so nothing the
+-- player is looking at disappears. The finished scan then judges every row
+-- again, all together, and that list replaces the one built on the way.
+--
+-- A Check or Buy click pauses the scan rather than ending it: no page is
+-- asked for while the game answers the click, and paging carries on from
+-- where it was once the click is done (or Scan is pressed).
 
 local _, ns = ...
 
@@ -242,12 +248,43 @@ end
 -- deals it found so far: they are newer than the last full scan, and the
 -- player may be clicking one. Returns how many, or nil when there were none.
 local function keepPartial(run)
+    local shown = state.partial
     state.partial = nil
     local found = run and run.partial
-    if not found or #found == 0 then return nil end
-    state.deals = found
+    if not found or #found == 0 or not shown then return nil end
+    state.deals = shown
     if ns.Buy.Carry then ns.Buy.Carry(state.deals) end
     return #found
+end
+
+-- An item's identity in a list: the same item at another level or version
+-- is another row.
+local function rowKey(deal)
+    local key = deal.itemKey or {}
+    return ("%d:%d:%d"):format(deal.itemID or key.itemID or 0, key.itemLevel or 0, key.itemSuffix or 0)
+end
+
+-- An auto-scan's list while it runs: the last scan's deals, with any found
+-- again taking their place and new ones added.
+local function merged(old, found)
+    local byKey, used, out = {}, {}, {}
+    for _, deal in ipairs(found) do
+        local key = rowKey(deal)
+        if not byKey[key] then byKey[key] = deal end
+    end
+    for _, deal in ipairs(old) do
+        local key = rowKey(deal)
+        if byKey[key] and not used[key] then
+            out[#out + 1], used[key] = byKey[key], true
+        elseif not byKey[key] then
+            out[#out + 1] = deal
+        end
+    end
+    for _, deal in ipairs(found) do
+        local key = rowKey(deal)
+        if not used[key] then out[#out + 1], used[key] = deal, true end
+    end
+    return out
 end
 
 local function finish(reason)
@@ -342,8 +379,14 @@ local function grow(run, added)
     if not ok or type(found) ~= "table" or #found == 0 then return end
     run.partial = run.partial or {}
     for _, deal in ipairs(found) do run.partial[#run.partial + 1] = deal end
-    ns.Deals.Sort(run.partial)
-    state.partial = run.partial
+    if run.auto then
+        state.partial = merged(state.deals, run.partial)
+        -- The checked deal waiting for its Buy click keeps its row.
+        if ns.Buy.Carry then ns.Buy.Carry(state.partial) end
+    else
+        state.partial = run.partial
+    end
+    ns.Deals.Sort(state.partial)
     changed("partial")
 end
 
@@ -356,10 +399,16 @@ local function onPage(added)
     if not okFull then return finish("the game did not answer") end
     if full then return finish("complete") end
     if run.pages >= MAX_PAGES then return finish("page limit reached") end
-    local ok = api("RequestMoreBrowseResults")
-    if not ok then return finish("the game refused the next page") end
+    if run.paused then
+        -- A Check or Buy is waiting on the game: the next page is asked
+        -- for when it is done.
+        run.owed = true
+    else
+        local ok = api("RequestMoreBrowseResults")
+        if not ok then return finish("the game refused the next page") end
+    end
     -- While the next page is on its way, this one is judged.
-    if not run.auto then grow(run, added) end
+    grow(run, added)
     changed("progress")
 end
 
@@ -398,9 +447,39 @@ local NUDGE_SECONDS = 10
 local STALL_SECONDS = 30
 Scanner.NUDGE_SECONDS, Scanner.STALL_SECONDS = NUDGE_SECONDS, STALL_SECONDS
 
+-- From a Check or Buy click: no more pages until the click is done.
+function Scanner.Pause()
+    local run = state.run
+    if not run or run.paused then return end
+    run.paused = true
+    changed("progress")
+end
+
+-- Carries a paused scan on from the page it had reached.
+local function resume(run)
+    run.paused = nil
+    run.heard, run.nudged = now(), nil
+    if run.owed then
+        run.owed = nil
+        local okFull, full = api("HasFullBrowseResults")
+        if okFull and full then return finish("complete") end
+        if not api("RequestMoreBrowseResults") then return finish("the game refused the next page") end
+    end
+    changed("progress")
+end
+
 function Scanner.Watch()
     local run = state.run
     if not run then return end
+    if run.paused then
+        -- The pause lasts while the click is being answered, and while a
+        -- checked deal waits for its Buy click (Buy.HOLD_SECONDS).
+        if ns.Buy.HoldsScan and ns.Buy.HoldsScan() then
+            run.heard = now()
+            return
+        end
+        return resume(run)
+    end
     local quiet = now() - run.heard
     if quiet >= STALL_SECONDS then
         state.cut = true -- an auto-scan tries again after the short pause
@@ -459,6 +538,11 @@ end
 -- by the auto-scan setting instead of a click.
 function Scanner.Start(auto)
     if not state.open then return false, "open the auction house first" end
+    if state.run and state.run.paused then
+        -- Scan on a scan paused by a Check: carry on from where it was.
+        resume(state.run)
+        return true
+    end
     if state.run then
         -- A second click while pages are still coming in changes nothing.
         -- One on a scan that has gone quiet starts it over.
@@ -500,7 +584,11 @@ function Scanner.Pages() return state.run and state.run.pages or 0 end
 -- While a scan the player started is running, the deals it has found so
 -- far; otherwise the last finished scan's.
 function Scanner.Deals() return state.partial or state.deals end
-function Scanner.FoundSoFar() return state.partial and #state.partial or 0 end
+function Scanner.FoundSoFar()
+    local run = state.run
+    return state.partial and run and run.partial and #run.partial or 0
+end
+function Scanner.IsPaused() return state.run ~= nil and state.run.paused == true end
 function Scanner.Seen() return state.seen end
 function Scanner.Slow() return state.slow end
 function Scanner.Checked() return state.checked or 0 end

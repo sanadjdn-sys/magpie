@@ -137,8 +137,8 @@ function Buy.Check(deal)
     if not ns.Scanner.IsOpen() then return false, "open the auction house first" end
     -- A scan still asking for pages and a lookup at the same moment make
     -- the game drop one of them ("you are doing that too fast"), so the
-    -- scan gives way to the click. The last full results stay up.
-    if ns.Scanner.IsScanning() then ns.Scanner.OnOtherSearch() end
+    -- scan pauses for the click and carries on once it is done (Zach).
+    if ns.Scanner.IsScanning() then ns.Scanner.Pause() end
     -- Same call the Phase 0 probe verified on the live client.
     local ok, err = api("SendSearchQuery", deal.itemKey, {}, false)
     if not ok then return false, "the game refused the lookup (" .. tostring(err) .. ")" end
@@ -365,6 +365,7 @@ end
 function Buy.Purchase(deal)
     deal.since = time()
     ns.Scanner.Clicked()
+    if ns.Scanner.IsScanning() then ns.Scanner.Pause() end
     if deal ~= active or deal.stage ~= "ready" then return false, "check the item first" end
     if not ns.Scanner.IsOpen() then return false, "open the auction house first" end
     if not canAfford(deal.cost) then return false, "not enough gold" end
@@ -399,6 +400,7 @@ end
 function Buy.Confirm(deal)
     deal.since = time()
     ns.Scanner.Clicked()
+    if ns.Scanner.IsScanning() then ns.Scanner.Pause() end
     if deal ~= active or deal.stage ~= "confirm" then return false, "nothing to confirm" end
     if not canAfford(deal.cost) then return false, "not enough gold" end
     local ok, err = api("ConfirmCommoditiesPurchase", deal.itemID, deal.quantity)
