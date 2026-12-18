@@ -553,6 +553,10 @@ function UI.StatusLine()
         return ns.Ledger.StatusLine()
     end
     if scanner.IsScanning() then
+        local found = scanner.FoundSoFar and scanner.FoundSoFar() or 0
+        if found > 0 then
+            return ("Scanning, page %d ... %d deals so far."):format(scanner.Pages(), found)
+        end
         return ("Scanning, page %d ..."):format(scanner.Pages())
     end
     local prices = ("Prices %s old."):format(ns.Data.AgeText())
@@ -1645,6 +1649,10 @@ ns.Scanner.OnChange(function(what)
             UI.Resort()
             -- Names arrive from the server a moment after they are first asked for.
             if C_Timer and C_Timer.After then C_Timer.After(1.5, UI.Refresh) end
+        elseif what == "partial" then
+            -- Deals found so far by a running scan: kept in the player's
+            -- chosen order, and the list stays where it was scrolled to.
+            UI.Resort()
         end
         UI.Refresh()
     end
