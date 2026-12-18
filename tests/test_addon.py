@@ -933,6 +933,12 @@ def test_faster_scans(files):
     toggles = [t.key for t in ns.Toggles.values()]
     assert "scanSkipGrey" in toggles
     assert any("scanSkipGrey" in list(p.toggles.values()) for p in ns.Settings.PAGES.values() if p.toggles)
+    # Every settings page fits inside the window, above its footer.
+    ns.Settings.Show()
+    room = ns.Settings.Height() - (ns.Skin.TITLE + 2) - 42
+    for number in range(1, ns.Settings.PageCount() + 1):
+        assert -ns.Settings.PageBottom(number) <= room, (ns.Settings.PageTitle(number), ns.Settings.Height())
+    assert ns.Settings.Height() >= 450
     print("faster scans: ok")
 
 
