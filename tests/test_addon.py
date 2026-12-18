@@ -331,12 +331,26 @@ def test_scan_and_buy(files):
     assert first.reference == 200000 and first.rivals is None, "each check starts from the usual price"
     g.fire("ITEM_SEARCH_RESULTS_UPDATED", first.itemKey)
     # A quick flip loses money now, but holding for the 5-day average pays.
-    assert first.stage == "ready" and first.quick == int(61999 * 0.95) - 60000
-    assert first.hold == int(200000 * 0.95) - 60000 and first.now == 62000
+    # With both ways ticked that is turned down (Zach: a Checked deal whose
+    # quick sale is negative kept coming back on the next scan) ...
+    assert ns.settings.sellMode == "both"
+    assert first.stage == "failed" and "selling now loses money" in first.note, first.note
+    # ... and the next scans leave it out.
+    assert 818 not in ids(), "hidden after the Check"
+    lua.execute("MagpieDB.checked = {}")
+    assert 818 not in ids(), "judged by the Check's live price this session too"
+    # With Hold ticked the player asked for exactly these: still a deal.
+    ns.settings.sellMode = "hold"
+    assert 818 in ids()
+    assert ns.Buy.Check(first) is True
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", first.itemKey)
+    assert first.stage == "ready" and first.hold == int(200000 * 0.95) - 60000 and first.now == 62000
     cells = ns.UI.Cells(first)
     assert cells.quick.startswith("|cffff6060-") and cells.hold.startswith("|cff40e040")
     assert cells.offNow == "3%" and cells.offAvg == "70%"
     ns.Buy.Reset()
+    ns.settings.sellMode = "both"
+    lua.execute("MagpieDB.checked = {}")
 
     # A row that groups identical auctions: its buyout is the price of one,
     # and one purchase buys one (Zach's 12x Mithril Shield Spike at 4g each).
@@ -344,11 +358,14 @@ def test_scan_and_buy(files):
         { auctionID = 14, buyoutAmount = 60000, quantity = 12 },
         { auctionID = 15, buyoutAmount = 30000 * 6, quantity = 6 },
     }""")
+    ns.settings.sellMode = "hold"  # the rest of the group at the same price: only holding pays
     ns.Buy.Check(first)
     g.fire("ITEM_SEARCH_RESULTS_UPDATED", first.itemKey)
     assert first.stage == "ready" and first.unitPrice == 60000 and first.quantity == 1 and first.cost == 60000
     assert first.rivals == 60000 or first.now == 60000, "the rest of the group is the price to beat"
     ns.Buy.Reset()
+    ns.settings.sellMode = "both"
+    lua.execute("MagpieDB.checked = {}")
 
     # A real deal: the cheapest buyout that is not the player's own.
     lua.execute("""ah.items[2589] = {
