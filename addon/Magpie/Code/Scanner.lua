@@ -1,8 +1,14 @@
 -- Scans the auction house and turns the results into a list of deals.
 --
--- A scan is one unfiltered browse query, paged to the end. It only reads.
--- It starts when the player presses Scan or types /magpie scan, never on a
--- timer, and it uses the game's own paging calls at the pace the game allows.
+-- A scan is one browse query, paged to the end. It only reads. It starts
+-- when the player presses Scan or types /magpie scan (or the auto-scan
+-- setting the player turned on), and it uses the game's own paging calls at
+-- the pace the game allows. Pages are never asked for any faster: the game
+-- sets the speed, and a scan that pushes gets its requests dropped.
+--
+-- A scan the player started shows its deals as the pages come in, so the
+-- first ones are up within seconds. The finished scan then judges every
+-- row again, all together, and that list replaces the one built on the way.
 
 local _, ns = ...
 
@@ -18,6 +24,7 @@ local state = {
     scannedAt = nil,  -- time() of the last finished scan
     seen = 0,         -- item rows in the last finished scan
     slow = 0,         -- slow sellers in the last scan: left out, or tagged when shown
+    partial = nil,    -- deals found so far by a scan the player started, while it runs
 }
 
 local listeners = {}
@@ -99,7 +106,9 @@ end
 
 -- Turns browse rows into ranked deals. Each row is one kind of item with its
 -- lowest price and the number listed.
-function Scanner.Evaluate(results, settings)
+-- `partial` marks a batch of pages from a scan still running: it changes
+-- nothing outside the list it returns.
+function Scanner.Evaluate(results, settings, partial)
     local variants, slow, checked = {}, 0, 0
     for _, row in ipairs(results) do
         local id = row.itemKey and row.itemKey.itemID
@@ -168,8 +177,10 @@ function Scanner.Evaluate(results, settings)
             end
         end
     end
-    state.checked = checked
-    if ns.Buy.Carry then ns.Buy.Carry(deals) end
+    if not partial then
+        state.checked = checked
+        if ns.Buy.Carry then ns.Buy.Carry(deals) end
+    end
     return ns.Deals.Sort(deals), slow
 end
 
@@ -199,11 +210,59 @@ local function fresh(deals, before)
     return count
 end
 
+-- The search every scan sends: everything listed, or everything but grey
+-- items when the player ticked that setting. Fewer rows, fewer pages.
+local SCAN_QUALITIES = { "CommonQuality", "UncommonQuality", "RareQuality",
+    "EpicQuality", "LegendaryQuality", "ArtifactQuality" }
+function Scanner.Query()
+    local query = { searchString = "", sorts = {}, filters = {}, itemClassFilters = {} }
+    local kinds = Enum and Enum.AuctionHouseFilter
+    if ns.settings and ns.settings.scanSkipGrey and type(kinds) == "table" and kinds.CommonQuality then
+        for _, name in ipairs(SCAN_QUALITIES) do
+            if kinds[name] then query.filters[#query.filters + 1] = kinds[name] end
+        end
+    end
+    return query
+end
+
+-- Whether greys still came back from a scan that asked the game to leave
+-- them out: then the game does not filter that way and the setting saves
+-- nothing. Looks at the first rows only; items not loaded yet are passed.
+local function greysCameBack(results)
+    if not (C_Item and C_Item.GetItemQualityByID) then return false end
+    for index = 1, math.min(#results, 200) do
+        local key = results[index].itemKey
+        local ok, quality = pcall(C_Item.GetItemQualityByID, key and key.itemID)
+        if ok and quality == 0 then return true end
+    end
+    return false
+end
+
+-- A scan the player started and that stopped before the end keeps the
+-- deals it found so far: they are newer than the last full scan, and the
+-- player may be clicking one. Returns how many, or nil when there were none.
+local function keepPartial(run)
+    state.partial = nil
+    local found = run and run.partial
+    if not found or #found == 0 then return nil end
+    state.deals = found
+    if ns.Buy.Carry then ns.Buy.Carry(state.deals) end
+    return #found
+end
+
 local function finish(reason)
     local run = state.run
     if not run then return end
     state.run = nil
     state.rested = now()
+    if reason ~= "complete" then
+        local kept = keepPartial(run)
+        if kept and not run.auto then
+            reason = ("%s. Showing the %d deals found before it stopped"):format(
+                (tostring(reason):gsub("%. The last results are kept; press Scan to try again", "")), kept)
+        end
+    end
+    state.partial = nil
     local ok, results = api("GetBrowseResults")
     -- A full scan also says whether any of the player's auctions, on any
     -- character, has been undercut.
@@ -240,6 +299,9 @@ local function finish(reason)
                 Scanner.Checked()))
         end
         announce(#state.deals)
+        if run.skipGrey and greysCameBack(results) then
+            ns.Print("grey items still came back, so leaving them out does not work here. Untick it under Settings, Scanning.")
+        end
         local matched, versioned = Scanner.VersionMatches(results)
         if versioned > 0 then
             ns.Print(("%d of %d gear versions have their own price."):format(matched, versioned))
@@ -250,7 +312,42 @@ local function finish(reason)
     changed("scan")
 end
 
-local function onPage()
+-- Judges the rows a page brought in and adds any deals to the list shown
+-- while a scan the player started is still running. Rows already seen are
+-- passed over, so it does not matter whether the game hands over only the
+-- new rows or the whole list so far.
+local function grow(run, added)
+    local rows = added
+    if type(rows) ~= "table" then
+        local ok, results = api("GetBrowseResults")
+        if not ok or type(results) ~= "table" then return end
+        rows = {}
+        for index = (run.done or 0) + 1, #results do rows[#rows + 1] = results[index] end
+        run.done = #results
+    end
+    run.seen = run.seen or {}
+    local fresh = {}
+    for _, row in ipairs(rows) do
+        local key = row.itemKey
+        if key and key.itemID then
+            local id = ("%d:%d:%d"):format(key.itemID, key.itemLevel or 0, key.itemSuffix or 0)
+            if not run.seen[id] then
+                run.seen[id] = true
+                fresh[#fresh + 1] = row
+            end
+        end
+    end
+    if #fresh == 0 then return end
+    local ok, found = pcall(Scanner.Evaluate, fresh, nil, true)
+    if not ok or type(found) ~= "table" or #found == 0 then return end
+    run.partial = run.partial or {}
+    for _, deal in ipairs(found) do run.partial[#run.partial + 1] = deal end
+    ns.Deals.Sort(run.partial)
+    state.partial = run.partial
+    changed("partial")
+end
+
+local function onPage(added)
     local run = state.run
     if not run then return end
     run.pages = run.pages + 1
@@ -261,6 +358,8 @@ local function onPage()
     if run.pages >= MAX_PAGES then return finish("page limit reached") end
     local ok = api("RequestMoreBrowseResults")
     if not ok then return finish("the game refused the next page") end
+    -- While the next page is on its way, this one is judged.
+    if not run.auto then grow(run, added) end
     changed("progress")
 end
 
@@ -274,8 +373,10 @@ local function onOtherSearch()
     state.run = nil
     state.rested = now()
     state.cut = true -- the auto-scan picks up again as soon as Magpie is back
+    local kept = keepPartial(run)
     if not run.auto then
-        ns.Print("scan stopped: another auction house search took over. The last results are kept.")
+        ns.Print(kept and ("scan stopped: another auction house search took over. Showing the %d deals found so far."):format(kept)
+            or "scan stopped: another auction house search took over. The last results are kept.")
     end
     changed("scan")
 end
@@ -311,7 +412,7 @@ function Scanner.Watch()
         if okFull and full and run.pages > 0 then return finish("complete") end
         if run.pages == 0 then
             sending = true
-            api("SendBrowseQuery", { searchString = "", sorts = {}, filters = {}, itemClassFilters = {} })
+            api("SendBrowseQuery", Scanner.Query())
             sending = false
         else
             api("RequestMoreBrowseResults")
@@ -368,16 +469,16 @@ function Scanner.Start(auto)
     end
     if ns.Data.Count() == 0 then return false, "no price data loaded" end
     sending = true
-    local ok, err = api("SendBrowseQuery", {
-        searchString = "", sorts = {}, filters = {}, itemClassFilters = {},
-    })
+    local query = Scanner.Query()
+    local ok, err = api("SendBrowseQuery", query)
     sending = false
     if not ok then
         state.rested = now() -- a refused scan waits out the pause as well
         return false, "the game refused the scan (" .. tostring(err) .. ")"
     end
-    state.run = { started = now(), heard = now(), pages = 0, auto = auto or nil }
-    state.back, state.cut = nil, nil
+    state.run = { started = now(), heard = now(), pages = 0, auto = auto or nil,
+        skipGrey = #query.filters > 0 or nil }
+    state.back, state.cut, state.partial = nil, nil, nil
     changed("progress")
     return true
 end
@@ -396,7 +497,10 @@ end
 function Scanner.IsOpen() return state.open end
 function Scanner.IsScanning() return state.run ~= nil end
 function Scanner.Pages() return state.run and state.run.pages or 0 end
-function Scanner.Deals() return state.deals end
+-- While a scan the player started is running, the deals it has found so
+-- far; otherwise the last finished scan's.
+function Scanner.Deals() return state.partial or state.deals end
+function Scanner.FoundSoFar() return state.partial and #state.partial or 0 end
 function Scanner.Seen() return state.seen end
 function Scanner.Slow() return state.slow end
 function Scanner.Checked() return state.checked or 0 end
@@ -426,8 +530,10 @@ end
 -- Adds a deal's item to the skip list and removes every row of it.
 function Scanner.Skip(deal)
     skipped()[deal.itemID] = true
-    for index = #state.deals, 1, -1 do
-        if state.deals[index].itemID == deal.itemID then table.remove(state.deals, index) end
+    for _, list in ipairs({ state.deals, state.partial or {} }) do
+        for index = #list, 1, -1 do
+            if list[index].itemID == deal.itemID then table.remove(list, index) end
+        end
     end
     ns.Print(("%s will not be flagged again. /magpie skip clear undoes all skips."):format(
         ns.ItemLabel(deal.itemID)))
@@ -449,10 +555,12 @@ end
 
 -- Drops a deal from the list, for example after it was bought or is gone.
 function Scanner.Remove(deal)
-    for index, other in ipairs(state.deals) do
-        if other == deal then
-            table.remove(state.deals, index)
-            break
+    for _, list in ipairs({ state.deals, state.partial or {} }) do
+        for index, other in ipairs(list) do
+            if other == deal then
+                table.remove(list, index)
+                break
+            end
         end
     end
     changed("deals")
@@ -474,7 +582,7 @@ for _, event in ipairs({
 }) do
     pcall(frame.RegisterEvent, frame, event)
 end
-frame:SetScript("OnEvent", function(_, event)
+frame:SetScript("OnEvent", function(_, event, ...)
     if event == "AUCTION_HOUSE_SHOW" then
         state.open = true
         changed("open")
@@ -484,6 +592,8 @@ frame:SetScript("OnEvent", function(_, event)
         changed("closed")
     elseif event == "AUCTION_HOUSE_BROWSE_FAILURE" then
         finish("the game reported a browse failure")
+    elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
+        onPage((...)) -- the rows this page added, where the game passes them
     else
         onPage()
     end

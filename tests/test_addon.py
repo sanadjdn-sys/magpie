@@ -795,6 +795,147 @@ def test_auto_scan(files):
     assert ns.UI.AutoScan() is True
 
 
+def test_faster_scans(files):
+    """Deals show while a scan the player started runs; the grey-skipping scan setting."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    g = lua.globals()
+    lua.execute(f"""MagpieAppData = {{ version = 2, generated = clock, region = "eu", houses = {{
+        [114] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}" }} }} }}""")
+    ns = load_addon(lua, files)
+    g.fire("ADDON_LOADED", "Magpie")
+    count = lambda name: len(list(g.calls(name).values()))
+    same = lua.eval("function(a, b) return rawequal(a, b) end")
+    ids = lambda: [(d.itemID, d.kind) for d in ns.Scanner.Deals().values()]
+    lua.execute("""ah.browse = {
+        { itemKey = { itemID = 2589, itemLevel = 1, itemSuffix = 0 }, minPrice = 40000, totalQuantity = 3 },
+        { itemKey = { itemID = 818, itemLevel = 1, itemSuffix = 0 }, minPrice = 60000, totalQuantity = 1 },
+        { itemKey = { itemID = 1210, itemLevel = 1, itemSuffix = 0 }, minPrice = 90000, totalQuantity = 9 },
+        { itemKey = { itemID = 7000, itemLevel = 1, itemSuffix = 0 }, minPrice = 100, totalQuantity = 18 },
+        { itemKey = { itemID = 2589, itemLevel = 5, itemSuffix = 0 }, minPrice = 39000, totalQuantity = 1 },
+    }""")
+    g.fire("AUCTION_HOUSE_SHOW")
+    assert ns.settings.scanSkipGrey is False, "grey items are scanned unless the player says otherwise"
+
+    # Deals fill in page by page; the finished list is the same as before.
+    g.slash("scan")
+    g.output()
+    assert ns.Scanner.FoundSoFar() == 0 and len(ids()) == 0
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert ns.Scanner.IsScanning() and sorted(ids()) == [(818, "market"), (2589, "market")]
+    assert "2 deals so far" in ns.UI.StatusLine()
+    assert g.output() == "", "deals found on the way stay quiet: no chat, sound or flash"
+    g.page()
+    assert sorted(ids()) == [(818, "market"), (2589, "market"), (7000, "vendor")]
+    g.page()
+    assert not ns.Scanner.IsScanning() and ns.Scanner.FoundSoFar() == 0
+    assert ids() == [(818, "market"), (2589, "market"), (2589, "market"), (7000, "vendor")]
+    assert ns.Scanner.Deals()[2].variants == 2, "the final pass judges all rows together"
+    assert "scan finished: 5 items" in g.output()
+    assert count("RequestMoreBrowseResults") == 2, "pages are asked for at the same pace as before"
+    full = ns.Scanner.Deals()
+
+    # A scan stopped part way keeps the last full results when it found nothing yet.
+    lua.execute("ah.browse[1].minPrice = 95000; ah.browse[2].minPrice = 199000")
+    g.slash("scan")
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert ns.Scanner.FoundSoFar() == 0 and same(ns.Scanner.Deals(), full)
+    g.fire("AUCTION_HOUSE_CLOSED")
+    assert same(ns.Scanner.Deals(), full) and "scan stopped: auction house closed." in g.output()
+    lua.execute("ah.browse[1].minPrice = 40000; ah.browse[2].minPrice = 60000")
+    g.fire("AUCTION_HOUSE_SHOW")
+
+    # The game may hand over the page's rows, or the whole list so far:
+    # either way no deal shows twice.
+    g.slash("scan")
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    lua.execute("ah.served = 4; fire('AUCTION_HOUSE_BROWSE_RESULTS_ADDED', C_AuctionHouse.GetBrowseResults())")
+    assert sorted(ids()) == [(818, "market"), (2589, "market"), (7000, "vendor")]
+    lua.execute("ah.served = 5; fire('AUCTION_HOUSE_BROWSE_RESULTS_ADDED', { ah.browse[5] })")
+    assert not ns.Scanner.IsScanning() and len(ids()) == 4
+
+    # Skip works on a deal found on the way.
+    g.slash("scan")
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    ns.Scanner.Skip(ns.Scanner.Deals()[1])
+    assert len(ids()) == 1
+    lua.execute("MagpieDB.skip = {}")
+    g.fire("AUCTION_HOUSE_CLOSED")
+    g.fire("AUCTION_HOUSE_SHOW")
+    g.output()
+
+    # Check on a deal found on the way: the scan gives way, the deals found
+    # so far stay up, and the checked one gets its Buy button.
+    g.slash("scan")
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    deal = [d for d in ns.Scanner.Deals().values() if d.itemID == 2589][0]
+    lua.execute("ah.items[2589] = { { auctionID = 9, buyoutAmount = 40000, quantity = 1 } }")
+    assert ns.UI.Click(deal) is True and not ns.Scanner.IsScanning()
+    assert "Showing the 2 deals found so far" in g.output()
+    assert any(same(d, deal) for d in ns.Scanner.Deals().values())
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", deal.itemKey)
+    assert deal.stage == "ready" and ns.UI.ButtonLabel(deal).startswith("Buy")
+    ns.Buy.Reset()
+
+    # A stalled scan keeps what it found and says so.
+    watcher = lua.eval("function() for _, f in ipairs(frames) do if rawget(f, 'magpieScanner') then return f end end end")()
+    g.slash("scan")
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    g.output()
+    lua.execute(f"clock = clock + {int(ns.Scanner.STALL_SECONDS)}")
+    watcher.scripts.OnUpdate(watcher, 1.0)
+    text = g.output()
+    assert "Showing the 2 deals found before it stopped" in text and "last results are kept" not in text, text
+    assert len(ids()) == 2
+
+    # The auto-scan stays as it was: its list changes only when it finishes.
+    g.slash("scan")
+    for _ in range(3):
+        g.page()
+    before = ns.Scanner.Deals()
+    assert ns.Scanner.Start(True) is True
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert ns.Scanner.FoundSoFar() == 0 and same(ns.Scanner.Deals(), before)
+    g.page()
+    g.page()
+    assert not ns.Scanner.IsScanning() and len(ids()) == 4
+
+    # Skipping greys: off sends the same search as always.
+    query = lambda: list(g.calls("SendBrowseQuery").values())[-1].args[1]
+    assert len(list(query().filters.values())) == 0
+    ns.settings.scanSkipGrey = True
+    g.slash("scan")
+    assert len(list(query().filters.values())) == 0, "no filter list in this client: search everything"
+    for _ in range(3):
+        g.page()
+    lua.execute("""Enum.AuctionHouseFilter = { PoorQuality = 5, CommonQuality = 6, UncommonQuality = 7,
+        RareQuality = 8, EpicQuality = 9, LegendaryQuality = 10, ArtifactQuality = 11 }""")
+    g.output()
+    g.slash("scan")
+    assert sorted(query().filters.values()) == [6, 7, 8, 9, 10, 11], "every quality but grey"
+    # A nudge after a quiet start sends the same search.
+    lua.execute(f"clock = clock + {int(ns.Scanner.NUDGE_SECONDS)}")
+    watcher.scripts.OnUpdate(watcher, 1.0)
+    assert sorted(query().filters.values()) == [6, 7, 8, 9, 10, 11]
+    for _ in range(3):
+        g.page()
+    text = g.output()
+    assert "scan finished" in text and "grey items still came back" not in text, text
+    # If greys come back anyway, the filter does nothing here, and it says so.
+    lua.execute("C_Item.GetItemQualityByID = function(id) if id == 1210 then return 0 end return 2 end")
+    g.slash("scan")
+    for _ in range(3):
+        g.page()
+    assert "grey items still came back" in g.output()
+    ns.settings.scanSkipGrey = False
+    g.slash("scan")
+    assert len(list(query().filters.values())) == 0
+    toggles = [t.key for t in ns.Toggles.values()]
+    assert "scanSkipGrey" in toggles
+    assert any("scanSkipGrey" in list(p.toggles.values()) for p in ns.Settings.PAGES.values() if p.toggles)
+    print("faster scans: ok")
+
+
 def test_scan_stalls(files):
     """A scan whose pages stop coming asks again once, then stops with a message."""
     lua = lua51.LuaRuntime(unpack_returned_tuples=True)
@@ -2429,6 +2570,7 @@ def main():
     test_graph(files)
     test_auto_scan(files)
     test_scan_stalls(files)
+    test_faster_scans(files)
     test_risk_and_undercuts(files)
     test_fresh_prices(files)
     test_outside_purchases(files)

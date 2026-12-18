@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.17.10"
+ns.version = "0.17.11"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -23,6 +23,7 @@ ns.defaults = {
     showWithAuctionHouse = true, -- open the deals window with the auction house
     dockInAuctionHouse = true,   -- sit inside the auction house window instead of floating
     skipJunk = true,         -- leave out grey items and white weapons and armour
+    scanSkipGrey = false,    -- scans ask the game to leave grey items out: fewer pages, but no grey vendor flips or grey undercut alerts
     skipSlow = true,         -- leave out items under minSalesPerDay; off: show them tagged "slow seller"
     skipRandomStats = true,  -- leave out gear whose stats differ from one listing to the next
     dealSound = true,        -- play a sound when a scan finds deals
@@ -89,6 +90,7 @@ ns.Toggles = {
     { key = "skipRandomStats", label = "Leave out gear with random stats" },
     { key = "skipSlow", label = "Leave out slow sellers (under the fewest sales a day)" },
     { key = "autoScan", label = "Keep scanning while the Deals tab is open" },
+    { key = "scanSkipGrey", label = "Faster scans: leave grey items out of the scan" },
     { key = "dealSound", label = "Sound when a scan finds deals" },
     { key = "dealFlash", label = "Screen flash when a scan finds deals" },
     { key = "tooltipPrices", label = "Prices on item tooltips" },
