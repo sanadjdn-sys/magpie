@@ -864,21 +864,55 @@ def test_faster_scans(files):
     g.fire("AUCTION_HOUSE_SHOW")
     g.output()
 
-    # Check on a deal found on the way: the scan gives way, the deals found
-    # so far stay up, and the checked one gets its Buy button.
+    # Check on a deal found on the way: the scan pauses (Zach: Check used to
+    # cancel it), the checked deal gets its Buy button, and paging carries
+    # on from the same page once the click is done.
+    watcher = lua.eval("function() for _, f in ipairs(frames) do if rawget(f, 'magpieScanner') then return f end end end")()
+    tick = lambda seconds: (lua.execute(f"clock = clock + {seconds}"), watcher.scripts.OnUpdate(watcher, 1.0))
     g.slash("scan")
     g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    asked = count("RequestMoreBrowseResults")
     deal = [d for d in ns.Scanner.Deals().values() if d.itemID == 2589][0]
     lua.execute("ah.items[2589] = { { auctionID = 9, buyoutAmount = 40000, quantity = 1 } }")
-    assert ns.UI.Click(deal) is True and not ns.Scanner.IsScanning()
-    assert "Showing the 2 deals found so far" in g.output()
+    assert ns.UI.Click(deal) is True and ns.Scanner.IsScanning() and ns.Scanner.IsPaused()
+    g.page()  # the page already asked for still arrives
+    assert count("RequestMoreBrowseResults") == asked, "no new page while the lookup is out"
     assert any(same(d, deal) for d in ns.Scanner.Deals().values())
     g.fire("ITEM_SEARCH_RESULTS_UPDATED", deal.itemKey)
     assert deal.stage == "ready" and ns.UI.ButtonLabel(deal).startswith("Buy")
+    tick(ns.Buy.HOLD_SECONDS - 1)
+    assert ns.Scanner.IsPaused(), "still waiting for the Buy click"
+    # Buy: the scan stays paused while the purchase is out.
+    assert ns.UI.Click(deal) is True and deal.stage == "sent" and ns.Scanner.IsPaused()
+    g.fire("AUCTION_HOUSE_PURCHASE_COMPLETED", 9)
+    assert ns.Buy.Active() is None
+    tick(1)
+    assert not ns.Scanner.IsPaused() and count("RequestMoreBrowseResults") == asked + 1
+    g.page()
+    assert not ns.Scanner.IsScanning() and "scan finished: 5 items" in g.output()
+    lua.execute("ah.items[2589] = nil")
+    g.output()
+
+    # A Check left waiting: the scan carries on by itself after the hold,
+    # and the checked deal keeps its Buy button through the finished list.
+    g.slash("scan")
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    deal = [d for d in ns.Scanner.Deals().values() if d.itemID == 818][0]
+    lua.execute("ah.items[818] = { { auctionID = 12, buyoutAmount = 60000, quantity = 1 } }")
+    assert ns.UI.Click(deal) is True
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", deal.itemKey)
+    assert deal.stage == "ready"
+    tick(ns.Buy.HOLD_SECONDS)
+    assert not ns.Scanner.IsPaused()
+    g.page()
+    g.page()
+    assert not ns.Scanner.IsScanning()
+    assert any(same(d, deal) for d in ns.Scanner.Deals().values()), "the checked row survives the scan"
+    assert ns.UI.ButtonLabel(deal).startswith("Buy")
     ns.Buy.Reset()
+    lua.execute("ah.items[818] = nil")
 
     # A stalled scan keeps what it found and says so.
-    watcher = lua.eval("function() for _, f in ipairs(frames) do if rawget(f, 'magpieScanner') then return f end end end")()
     g.slash("scan")
     g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     g.output()
@@ -888,17 +922,29 @@ def test_faster_scans(files):
     assert "Showing the 2 deals found before it stopped" in text and "last results are kept" not in text, text
     assert len(ids()) == 2
 
-    # The auto-scan stays as it was: its list changes only when it finishes.
+    # An auto-scan adds what it finds to the list already up (Zach): rows
+    # it finds again take their old place, none of the old ones go away
+    # until it finishes.
+    lua.execute("ah.browse[3].minPrice = 30000")  # 1210 is now a deal too
     g.slash("scan")
     for _ in range(3):
         g.page()
+    lua.execute("ah.browse[3].minPrice = 90000")
     before = ns.Scanner.Deals()
+    assert sorted(ids()) == [(818, "market"), (1210, "market"), (2589, "market"), (2589, "market"), (7000, "vendor")]
+    g.output()
+    lua.execute("ah.browse[2].minPrice = 199000; ah.browse[4].minPrice = 100")
     assert ns.Scanner.Start(True) is True
     g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
-    assert ns.Scanner.FoundSoFar() == 0 and same(ns.Scanner.Deals(), before)
+    assert ns.Scanner.FoundSoFar() == 1, "only 2589 found again so far"
+    shown = ids()
+    assert sorted(shown) == sorted(before_ids := [(d.itemID, d.kind) for d in before.values()]), shown
+    assert len(shown) == 5, "nothing disappears while the auto-scan runs"
+    assert g.output() == "", "an auto-scan stays quiet on the way"
     g.page()
     g.page()
-    assert not ns.Scanner.IsScanning() and len(ids()) == 4
+    assert not ns.Scanner.IsScanning() and sorted(ids()) == [(2589, "market"), (2589, "market"), (7000, "vendor")]
+    lua.execute("ah.browse[2].minPrice = 60000")
 
     # Skipping greys: off sends the same search as always.
     query = lambda: list(g.calls("SendBrowseQuery").values())[-1].args[1]
@@ -992,14 +1038,21 @@ def test_scan_stalls(files):
     g.page()
     assert not ns.Scanner.IsScanning()
 
-    # Check pressed while a scan is still paging: the scan gives way first,
-    # and a lookup the game never answers fails instead of blocking auto-scan.
+    # Check pressed while a scan is still paging: the scan pauses for it
+    # (no page asked for while the lookup is out), and a lookup the game
+    # never answers fails instead of blocking auto-scan.
     lua.execute("runTimers = false; timers = {}; C_Timer.After = function(s, fn) timers[#timers + 1] = fn end")
     deal = lua.eval("{ itemID = 818, itemKey = { itemID = 818, itemLevel = 1, itemSuffix = 0 }, usual = 200000, stage = 'found' }")
     assert ns.Scanner.Start() is True
+    asked = count("RequestMoreBrowseResults")
+    ns.Scanner.Pause()
     g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    assert count("RequestMoreBrowseResults") == asked, "a paused scan asks for no page"
+    ns.Scanner.Start()  # Scan pressed: carries on from that page
+    assert not ns.Scanner.IsPaused() and count("RequestMoreBrowseResults") == asked + 1
     assert ns.Buy.Check(deal) is True
-    assert not ns.Scanner.IsScanning() and deal.stage == "checking"
+    assert ns.Scanner.IsPaused() and deal.stage == "checking"
+    assert "paused" in ns.UI.StatusLine()
     lua.execute("timers[#timers]()")
     assert deal.stage == "failed" and "did not answer" in (deal.note or "") + g.output(), deal.stage
     # An old timer does not fail a newer check.

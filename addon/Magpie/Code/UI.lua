@@ -554,6 +554,9 @@ function UI.StatusLine()
     end
     if scanner.IsScanning() then
         local found = scanner.FoundSoFar and scanner.FoundSoFar() or 0
+        if scanner.IsPaused and scanner.IsPaused() then
+            return ("Scan paused at page %d for your click. It carries on by itself, or press Scan."):format(scanner.Pages())
+        end
         if found > 0 then
             return ("Scanning, page %d ... %d deals so far."):format(scanner.Pages(), found)
         end
