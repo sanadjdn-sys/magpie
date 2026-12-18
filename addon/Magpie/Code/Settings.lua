@@ -9,6 +9,7 @@ ns.Settings = Settings
 local WIDTH, HEIGHT, NAV, FOOTER = 660, 450, 150, 42
 local ROW, LINE = 44, 20
 local panel
+local height = HEIGHT -- grows to fit the longest page when built
 local refreshers = {}
 
 -- Extra sections other files add to the menu: { title, rows = function() ... end }.
@@ -256,6 +257,9 @@ function Settings.ShowPage(number)
 end
 
 function Settings.Page() return shownPage end
+-- The window's height, and how far down each page's last row ends.
+function Settings.Height() return height end
+function Settings.PageBottom(number) return pages[number] and pages[number].y end
 function Settings.PageCount() return #pages end
 function Settings.PageTitle(number) return pages[number] and pages[number].title end
 
@@ -483,7 +487,15 @@ local function build()
             refreshers[#refreshers + 1] = function() switch:SetOn(isOn()) end
             index = index + 1
         end)
+        page.y = startY - perColumn * 26
     end
+
+    -- The window grows to fit its longest page, so no row hangs below the
+    -- footer (Zach: the menu was a little shorter than its options).
+    local lowest = 0
+    for _, page in ipairs(pages) do lowest = math.min(lowest, page.y) end
+    height = math.max(HEIGHT, -lowest + 12 - top + FOOTER)
+    panel:SetHeight(height)
 
     -- Along the bottom, whatever page is open.
     local footBand = Skin.Fill(panel, "sunk", "BORDER")
