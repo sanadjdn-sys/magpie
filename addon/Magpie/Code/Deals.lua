@@ -15,6 +15,8 @@ end
 
 -- How far over the 5-day average Now may be and still count for a quick flip.
 Deals.NOW_CAP = 1.25
+-- Why Both leaves an item out when holding pays but selling now would not.
+Deals.LOSS_NOW = "selling now loses money"
 
 -- Judges one listing.
 --   itemID      item being sold
@@ -92,16 +94,18 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
     local sellMode = settings.sellMode or "both"
     if sellMode == "quick" then cheapHold = false elseif sellMode == "hold" then cheapQuick = false end
     if not cheapHold and not cheapQuick then return nil, "not cheap enough" end
-    -- With both ways ticked, a Check that found selling now would lose
-    -- money leaves the item out, even when holding pays (Zach: these
-    -- should be hidden). The price file's Now is not trusted enough for
-    -- this; only a live Check's is.
-    if sellMode == "both" and type(live) == "number" and quick and quick < 0 then
-        return nil, "selling now loses money"
-    end
     if not (cheapHold and hold >= settings.minProfit)
         and not (cheapQuick and quick >= settings.minProfit) then
         return nil, "profit too small"
+    end
+    -- With both ways ticked, an item that would lose money sold now is
+    -- left out, even when holding pays (Zach: these should be hidden).
+    -- A Check does the same with the live listings, so the scan goes by
+    -- the same rule with the Now it has (a Check's, else the price
+    -- file's). Until 0.17.19 the scan showed them and every Check turned
+    -- them down: 16 of the 39 rows in Zach's list one evening.
+    if sellMode == "both" and quick and quick < 0 then
+        return nil, Deals.LOSS_NOW
     end
 
     -- The safer of the two prices is what the rest of Magpie goes by, or

@@ -534,10 +534,41 @@ def test_going(files):
     assert held.quick == int(113000 * 0.95) - 100000 and held.hold == int(169000 * 0.95) - 100000
     assert held.profit == held.quick and held.score == held.hold
     assert abs(held.offNow - (1 - 100000 / 113000)) < 1e-9 and abs(held.offAvg - (1 - 100000 / 169000)) < 1e-9
-    # Dearer than the others but still well under the average: with no
-    # discount asked for, holding pays (Zach: smallest profit decides).
+    # Dearer than the others but still well under the average: holding
+    # pays, selling now would lose money. Both leaves it out, the way a
+    # Check would turn it down (Zach: the same rows kept coming up and
+    # every Check rejected them); Hold is where those show.
+    assert ns.Deals.Evaluate(2, 110000)[1] == "selling now loses money"
+    ns.settings.sellMode = "hold"
     late = ns.Deals.Evaluate(2, 110000)
     assert late.hold == int(169000 * 0.95) - 110000 and late.quick < 0
+    ns.settings.sellMode = "both"
+    # A scan counts them, so the status line can say where they went.
+    lossRows = lua.eval("""{
+        { itemKey = { itemID = 2, itemLevel = 1, itemSuffix = 0 }, minPrice = 110000, totalQuantity = 35 },
+        { itemKey = { itemID = 1, itemLevel = 1, itemSuffix = 0 }, minPrice = 50000, totalQuantity = 35 },
+        { itemKey = { itemID = 3, itemLevel = 1, itemSuffix = 0 }, minPrice = 99000, totalQuantity = 2 },
+    }""")
+    shown = [d.itemID for d in ns.Scanner.Evaluate(lossRows)[0].values()]
+    assert shown == [1] and ns.Scanner.Lossy() == 1, (shown, ns.Scanner.Lossy())
+    assert ns.Scanner.Slow() == 0 and ns.Scanner.Checked() == 0
+    ns.settings.sellMode = "hold"
+    shown = sorted(d.itemID for d in ns.Scanner.Evaluate(lossRows)[0].values())
+    assert shown == [1, 2] and ns.Scanner.Lossy() == 0, shown
+    ns.settings.sellMode = "quick"
+    assert [d.itemID for d in ns.Scanner.Evaluate(lossRows)[0].values()] == [1] and ns.Scanner.Lossy() == 0
+    ns.settings.sellMode = "both"
+    # One on the skip list, or one a Check turned down, is not counted:
+    # Hold would not show it either.
+    lua.execute("MagpieDB.skip = { [2] = true }")
+    ns.Scanner.Evaluate(lossRows)
+    assert ns.Scanner.Lossy() == 0
+    lua.execute("MagpieDB.skip = {}; MagpieDB.checked = { ['2:1:0'] = { at = clock, price = 110000, listed = 35 } }")
+    ns.Scanner.Evaluate(lossRows)
+    assert ns.Scanner.Lossy() == 0 and ns.Scanner.Checked() == 0
+    lua.execute("MagpieDB.checked = {}")
+    ns.Scanner.Evaluate(lossRows)
+    assert ns.Scanner.Lossy() == 1
     # A loss either way after the cut: not a deal.
     assert ns.Deals.Evaluate(2, 161000)[1] == "not cheap enough"
     # The others are dearer than the average: the average stands.
@@ -656,6 +687,35 @@ def test_going(files):
     g.slash("recheck")
     assert ns.Buy.CheckedNow(one.itemKey, 49000) is None
     ns.Buy.Reset()
+
+    # A whole scan, Both ticked: the hold-only row is left out, and both the
+    # chat line and the status line say so and point at Hold.
+    lua.execute("""ah.browse = {
+        { itemKey = { itemID = 2, itemLevel = 1, itemSuffix = 0 }, minPrice = 110000, totalQuantity = 35 },
+        { itemKey = { itemID = 1, itemLevel = 1, itemSuffix = 0 }, minPrice = 50000, totalQuantity = 35 },
+    }""")
+    g.output()
+    g.slash("scan")
+    g.page("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    text = g.output()
+    assert "scan finished: 2 items" in text and "1 deals" in text, text
+    assert "1 left out: under their 5-day average, but selling now would lose money. Tick Hold" in text, text
+    assert [d.itemID for d in ns.Scanner.Deals().values()] == [1]
+    assert "1 hold-only, left out." in ns.UI.StatusLine(), ns.UI.StatusLine()
+    # Check on the row that is shown still ends at Buy, and buys.
+    row = ns.Scanner.Deals()[1]
+    lua.execute("ah.items[1] = { { auctionID = 41, buyoutAmount = 50000, quantity = 1 }, { auctionID = 42, buyoutAmount = 113000, quantity = 5 } }")
+    assert ns.UI.Click(row) is True
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", row.itemKey)
+    assert row.stage == "ready" and row.profit == int(112999 * 0.95) - 50000, (row.stage, row.note)
+    assert ns.UI.Click(row) is True and row.stage == "sent"
+    ns.Buy.Reset()
+    # Hold ticked: the same scan's rows judged again show it, nothing left out.
+    assert ns.UI.SetSellMode("hold") is True
+    assert sorted(d.itemID for d in ns.Scanner.Deals().values()) == [1, 2]
+    assert "hold-only" not in ns.UI.StatusLine()
+    ns.UI.SetSellMode("both")
+    assert [d.itemID for d in ns.Scanner.Deals().values()] == [1]
 
 
 def test_auto_scan(files):

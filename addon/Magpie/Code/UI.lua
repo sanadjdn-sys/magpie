@@ -576,6 +576,9 @@ function UI.StatusLine()
     if scanner.Checked and scanner.Checked() > 0 then
         slow = slow .. (" %d checked, hidden."):format(scanner.Checked())
     end
+    if scanner.Lossy and scanner.Lossy() > 0 then
+        slow = slow .. (" %d hold-only, left out."):format(scanner.Lossy())
+    end
     local sellMode = ns.settings.sellMode
     if sellMode == "quick" then
         prices = "Quick sell: profit relisting under the others now. " .. prices
@@ -684,7 +687,7 @@ UI.SELL_MODES = {
     { key = "hold", label = "Hold", width = 58,
       help = "Deals worth it if you wait to sell at the 5-day average." },
     { key = "both", label = "Both", width = 58,
-      help = "Deals where either way pays. Profit is from the lower of the two prices." },
+      help = "Quick flips, and holds that would not lose money sold now. Profit is from the lower of the two prices." },
 }
 
 function UI.SellModeBoxes() return sellModeBar end
