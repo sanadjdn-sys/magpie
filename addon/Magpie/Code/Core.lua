@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.17.15"
+ns.version = "0.17.16"
 
 -- All prices are in copper.
 ns.defaults = {

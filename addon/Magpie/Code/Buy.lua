@@ -195,6 +195,10 @@ local function resale(deal, rivalPrice, unit, quantity, settings)
     deal.offAvg = 1 - unit / average
     deal.offNow = rivalPrice and 1 - unit / rivalPrice or nil
     local sellMode = settings.sellMode or "both"
+    -- Both ticked: a quick sale at a loss turns the deal down, even when
+    -- holding would pay (Zach: Checked deals with a negative quick sale
+    -- kept coming back).
+    if sellMode == "both" and deal.quick and deal.quick < 0 then return nil end
     local holdPays = sellMode ~= "quick" and deal.hold >= settings.minProfit
     local quickPays = sellMode ~= "hold" and deal.quick and deal.quick >= settings.minProfit
     if not holdPays and not quickPays then return nil end
@@ -270,6 +274,9 @@ local function onItemResults(itemKey)
         local profit = resale(deal, second, best.unit, best.quantity, ns.settings)
         if not profit then
             if not second then return dud(deal, "nothing else listed to sell under") end
+            if deal.quick and deal.quick < 0 then
+                return dud(deal, "others are listed at " .. ns.FormatMoney(second) .. ", selling now loses money")
+            end
             return dud(deal, "others are listed at " .. ns.FormatMoney(second) .. ", too little profit")
         end
         fresh.profit = profit
@@ -356,6 +363,9 @@ local function onCommodityResults(itemID)
         rememberNow(deal, cheapest, rival)
         profit = resale(deal, rival, total / quantity, quantity, settings)
         if not profit then
+            if rival and deal.quick and deal.quick < 0 then
+                return dud(deal, "others are listed at " .. ns.FormatMoney(rival) .. ", selling now loses money")
+            end
             if rival and rival - 1 < deal.reference then
                 return dud(deal, "others are listed at " .. ns.FormatMoney(rival) .. ", too little profit")
             end

@@ -90,6 +90,13 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
     local sellMode = settings.sellMode or "both"
     if sellMode == "quick" then cheapHold = false elseif sellMode == "hold" then cheapQuick = false end
     if not cheapHold and not cheapQuick then return nil, "not cheap enough" end
+    -- With both ways ticked, a Check that found selling now would lose
+    -- money leaves the item out, even when holding pays (Zach: these
+    -- should be hidden). The price file's Now is not trusted enough for
+    -- this; only a live Check's is.
+    if sellMode == "both" and type(live) == "number" and quick and quick < 0 then
+        return nil, "selling now loses money"
+    end
     if not (cheapHold and hold >= settings.minProfit)
         and not (cheapQuick and quick >= settings.minProfit) then
         return nil, "profit too small"
