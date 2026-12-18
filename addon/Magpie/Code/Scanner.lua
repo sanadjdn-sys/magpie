@@ -30,6 +30,7 @@ local state = {
     scannedAt = nil,  -- time() of the last finished scan
     seen = 0,         -- item rows in the last finished scan
     slow = 0,         -- slow sellers in the last scan: left out, or tagged when shown
+    lossy = 0,        -- left out with Both ticked: holding pays, selling now loses money
     partial = nil,    -- deals found so far by a scan the player started, while it runs
 }
 
@@ -80,10 +81,10 @@ local function bulkDeal(row, vendor, settings, live)
     if total <= 1 or not isStackable(row.itemKey.itemID) then return nil end
     local quantity = math.min(total, math.floor(settings.maxSpendPerItem / row.minPrice))
     if quantity <= 1 then return nil end
-    local deal = ns.Deals.Evaluate(row.itemKey.itemID, row.minPrice, quantity, vendor, settings,
+    local deal, reason = ns.Deals.Evaluate(row.itemKey.itemID, row.minPrice, quantity, vendor, settings,
         nil, live)
     if deal then deal.bulk = true end
-    return deal
+    return deal, reason
 end
 
 -- Grey items, and white weapons and armour, are bought by almost nobody,
@@ -110,12 +111,33 @@ function Scanner.IsJunk(itemID, itemKey)
     return ok and (classID == 2 or classID == 4)
 end
 
+-- The filters a judged deal goes through. Returns the deal, or nil and why
+-- it is left out.
+local function sift(deal, key, row, settings, variants)
+    if deal.slow and settings.skipSlow ~= false then return nil, "slow" end
+    -- Junk is only worth flagging when a vendor pays more for it.
+    if deal.kind == "market" and settings.skipJunk and Scanner.IsJunk(key.itemID, key) then
+        return nil, "junk"
+    end
+    -- Gear that comes in versions ("of the Monkey" and so on) is worth a
+    -- different amount per version, which a price alone cannot show.
+    if deal.kind == "market" and settings.skipRandomStats
+        and ((key.itemSuffix and key.itemSuffix ~= 0) or variants[key.itemID] > 1) then
+        return nil, "versions"
+    end
+    -- Checked already and turned down, with nothing changed since.
+    if deal.kind ~= "watch" and ns.Buy.TurnedDown(key, row.minPrice, row.totalQuantity) then
+        return nil, "checked"
+    end
+    return deal
+end
+
 -- Turns browse rows into ranked deals. Each row is one kind of item with its
 -- lowest price and the number listed.
 -- `partial` marks a batch of pages from a scan still running: it changes
 -- nothing outside the list it returns.
 function Scanner.Evaluate(results, settings, partial)
-    local variants, slow, checked = {}, 0, 0
+    local variants, slow, checked, lossy = {}, 0, 0, 0
     for _, row in ipairs(results) do
         local id = row.itemKey and row.itemKey.itemID
         if id then variants[id] = (variants[id] or 0) + 1 end
@@ -131,27 +153,29 @@ function Scanner.Evaluate(results, settings, partial)
             local live = ns.Buy.CheckedNow(key, row.minPrice)
             local deal, reason = ns.Deals.Evaluate(key.itemID, row.minPrice, 1, vendor, settings,
                 key.itemSuffix, live)
-            if not deal then deal = bulkDeal(row, vendor, settings, live) end
-            -- Junk is only worth flagging when a vendor pays more for it.
+            local bulkReason
+            if not deal then deal, bulkReason = bulkDeal(row, vendor, settings, live) end
             local settings = settings or ns.settings
-            -- Selling under the fewest-sales setting: left out and counted,
-            -- or shown tagged "slow seller" when the player turned that off.
-            if deal and deal.slow then
-                slow = slow + 1
-                if settings.skipSlow ~= false then deal = nil end
+            -- Both ticked, holding pays, selling now would lose money: left
+            -- out. It is judged the way Hold would and put through the same
+            -- filters, only to count the rows Hold would show, so the
+            -- status line can say where they went.
+            local holdOnly = false
+            if not deal and (reason == ns.Deals.LOSS_NOW or bulkReason == ns.Deals.LOSS_NOW) then
+                local asHold = setmetatable({ sellMode = "hold" }, { __index = settings })
+                deal = ns.Deals.Evaluate(key.itemID, row.minPrice, 1, vendor, asHold, key.itemSuffix, live)
+                    or bulkDeal(row, vendor, asHold, live)
+                holdOnly = deal ~= nil
             end
-            if deal and deal.kind == "market" and settings.skipJunk and Scanner.IsJunk(key.itemID, key) then
-                deal = nil
-            end
-            -- Gear that comes in versions ("of the Monkey" and so on) is worth
-            -- a different amount per version, which a price alone cannot show.
-            if deal and deal.kind == "market" and settings.skipRandomStats
-                and ((key.itemSuffix and key.itemSuffix ~= 0) or variants[key.itemID] > 1) then
-                deal = nil
-            end
-            -- Checked already and turned down, with nothing changed since.
-            if deal and deal.kind ~= "watch" and ns.Buy.TurnedDown(key, row.minPrice, row.totalQuantity) then
-                deal, checked = nil, checked + 1
+            if deal then
+                -- Selling under the fewest-sales setting: left out and
+                -- counted, or shown tagged "slow seller" when the player
+                -- turned that off.
+                if deal.slow and not holdOnly then slow = slow + 1 end
+                local why
+                deal, why = sift(deal, key, row, settings, variants)
+                if why == "checked" and not holdOnly then checked = checked + 1 end
+                if deal and holdOnly then deal, lossy = nil, lossy + 1 end
             end
             if deal then
                 deal.itemKey = key
@@ -185,6 +209,7 @@ function Scanner.Evaluate(results, settings, partial)
     end
     if not partial then
         state.checked = checked
+        state.lossy = lossy
         if ns.Buy.Carry then ns.Buy.Carry(deals) end
     end
     return ns.Deals.Sort(deals), slow
@@ -347,6 +372,10 @@ local function finish(reason)
         if Scanner.Checked() > 0 then
             ns.Print(("%d deals hidden: you checked them and they did not pay. /magpie recheck shows them again."):format(
                 Scanner.Checked()))
+        end
+        if Scanner.Lossy() > 0 then
+            ns.Print(("%d left out: under their 5-day average, but selling now would lose money. Tick Hold to see them."):format(
+                Scanner.Lossy()))
         end
         announce(#state.deals)
         if run.skipGrey and greysCameBack(results) then
@@ -607,6 +636,7 @@ end
 function Scanner.IsPaused() return state.run ~= nil and state.run.paused == true end
 function Scanner.Seen() return state.seen end
 function Scanner.Slow() return state.slow end
+function Scanner.Lossy() return state.lossy or 0 end
 function Scanner.Checked() return state.checked or 0 end
 function Scanner.ScannedAt() return state.scannedAt end
 
