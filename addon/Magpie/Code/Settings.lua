@@ -187,7 +187,7 @@ end
 -- any setting no page names lands on a last page called More.
 local PAGES = {
     { title = "Finding deals", sub = "What counts as a deal when Magpie scans.",
-      options = { "discount", "profit", "spend", "sales" }, sellMode = true,
+      options = { "profit", "spend", "sales" }, sellMode = true,
       toggles = { "skipSlow", "skipJunk", "skipRandomStats" } },
     { title = "Selling", sub = "How Magpie prices what you hand to the Sell page.",
       options = { "length", "undercut" } },

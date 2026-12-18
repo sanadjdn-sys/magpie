@@ -83,8 +83,10 @@ function Deals.Evaluate(itemID, unitPrice, quantity, vendorPrice, settings, vers
     -- the 5-day average (one dear listing is not a market), and with the
     -- buy not a loss against that average either.
     local trusted = now and now <= average * Deals.NOW_CAP and hold >= 0
-    local cheapHold = unitPrice / average <= settings.maxPriceRatio
-    local cheapQuick = trusted and unitPrice / now <= settings.maxPriceRatio
+    -- No discount is asked for (Zach: smallest profit already says what is
+    -- worth it). A way of selling counts when it makes money after the cut.
+    local cheapHold = hold > 0
+    local cheapQuick = trusted and quick > 0
     -- The player picks on the Deals window which way they sell: quick,
     -- hold, or both (either way pays).
     local sellMode = settings.sellMode or "both"

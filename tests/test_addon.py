@@ -474,7 +474,9 @@ def test_scan_and_buy(files):
     assert ns.Buy.Check(herb) is True
     g.fire("COMMODITY_SEARCH_RESULTS_UPDATED", 2447)
     assert herb.stage == "ready" and herb.rivals is None and herb.reference == 2000
-    assert herb.profit == 1900 * 40 - 500 * 40
+    # The two at 13s still sell at the 20s average after the cut, so taking
+    # them makes more (no discount asked for, Zach).
+    assert herb.quantity == 42 and herb.profit == 1900 * 42 - (500 * 40 + 1300 * 2), (herb.quantity, herb.profit)
     ns.Buy.Reset()
     lua.execute("for i = 2, 6 do ah.browse[i] = ah.browse[1] end")
 
@@ -532,8 +534,12 @@ def test_going(files):
     assert held.quick == int(113000 * 0.95) - 100000 and held.hold == int(169000 * 0.95) - 100000
     assert held.profit == held.quick and held.score == held.hold
     assert abs(held.offNow - (1 - 100000 / 113000)) < 1e-9 and abs(held.offAvg - (1 - 100000 / 169000)) < 1e-9
-    # Cheap against neither: not a deal.
-    assert ns.Deals.Evaluate(2, 110000)[1] == "not cheap enough"
+    # Dearer than the others but still well under the average: with no
+    # discount asked for, holding pays (Zach: smallest profit decides).
+    late = ns.Deals.Evaluate(2, 110000)
+    assert late.hold == int(169000 * 0.95) - 110000 and late.quick < 0
+    # A loss either way after the cut: not a deal.
+    assert ns.Deals.Evaluate(2, 161000)[1] == "not cheap enough"
     # The others are dearer than the average: the average stands.
     dear = ns.Deals.Evaluate(3, 30000)
     assert dear.reference == 100000 and dear.now == 900000 and dear.average == 100000
@@ -558,12 +564,14 @@ def test_going(files):
     assert ns.Deals.Evaluate(9, 10000)[1] == "not cheap enough"
     # Now believable (under 1.25x the average): a quick flip the average alone
     # would not show.
+    # A 4g smallest profit: holding (3g) falls short, a quick flip (4g 90s) clears it.
+    ns.settings.minProfit = 40000
     quick = ns.Deals.Evaluate(10, 65000)
     assert quick.quickOnly and quick.quick == int(120000 * 0.95) - 65000 and quick.hold >= 0
     # The player's choice on the Deals window: quick sells, holding, or both.
     g.slash("mode quick")
     assert ns.settings.sellMode == "quick" and "quick sell" in g.output()
-    assert ns.Deals.Evaluate(2, 100000)[1] == "not cheap enough", "only a hold pays"
+    assert ns.Deals.Evaluate(2, 100000)[1] == "profit too small", "only a hold pays"
     assert ns.Deals.Evaluate(10, 65000).profit == int(120000 * 0.95) - 65000
     assert ns.Deals.Evaluate(1, 50000).profit == int(113000 * 0.95) - 50000
     assert ns.UI.SetSellMode("hold") is True
@@ -606,6 +614,7 @@ def test_going(files):
     g.fire("ITEM_SEARCH_RESULTS_UPDATED", quickDeal.itemKey)
     assert quickDeal.stage == "ready", quickDeal.note
     assert quickDeal.profit == int(119999 * 0.95) - 65000
+    ns.settings.minProfit = 10000
     ns.Buy.Reset()
     ns.settings.sellMode = "both"
     assert [d.itemID for d in ns.Deals.FromPriceFile().values()] == [1, 3, 4, 2, 10], \
@@ -1758,8 +1767,8 @@ def test_polish(files):
     assert ns.Settings.IsShown()
 
     # The menu's buttons change the same settings as the chat command.
-    assert "discount is now 45%" in ns.Settings.Step("discount", 1)
-    assert abs(settings.maxPriceRatio - 0.55) < 1e-9
+    assert "no setting called discount" in str(ns.Settings.Step("discount", 1)), "no Discount needed setting"
+    assert not any(o.name == "discount" for o in ns.Options.values())
     assert "profit is now 90s" in ns.Settings.Step("profit", -1), "10 silver steps under 1g"
     for _ in range(12):
         ns.Settings.Step("profit", -1)
@@ -1772,28 +1781,28 @@ def test_polish(files):
     assert ns.Settings.Type("spend", "80s")[0] is True and settings.maxSpendPerItem == 8000
     assert ns.Settings.Type("spend", "0")[0] is False and settings.maxSpendPerItem == 8000
     assert ns.Settings.Type("spend", "banana")[0] is False
-    assert ns.Settings.Type("discount", "55%")[0] is True and abs(settings.maxPriceRatio - 0.45) < 1e-9
+    assert ns.Settings.Type("discount", "55%")[0] is False
     assert ns.Settings.Type("spend", "50")[0] is True and settings.maxSpendPerItem == 500000
-    assert ns.Settings.Type("profit", "0")[0] is True and ns.Settings.Type("discount", "45")[0] is True
+    assert ns.Settings.Type("profit", "0")[0] is True
     # A typed value is kept when the box is left without pressing Enter,
     # and dropped when Escape is pressed.
-    box = ns.Settings.boxes[2]
+    box = ns.Settings.boxes[1]
     lua.execute("""
-        local box = ns.Settings.boxes[2]
+        local box = ns.Settings.boxes[1]
         function box:GetText() return self.label end
         function box:ClearFocus() self.scripts.OnEditFocusLost(self) end
     """)
     box.scripts.OnEditFocusGained(box)
     box.label = "65s"
     box.scripts.OnEditFocusLost(box)
-    assert settings.minProfit == 6500 and box.label == "0" and ns.Settings.boxes[3].label == "65"
-    assert box.coin is not None and ns.Settings.boxes[3].coin is not None, "each box has its coin"
+    assert settings.minProfit == 6500 and box.label == "0" and ns.Settings.boxes[2].label == "65"
+    assert box.coin is not None and ns.Settings.boxes[2].coin is not None, "each box has its coin"
     # Gold and silver in boxes of their own: a plain number is that coin.
     lua.execute("""
-        local silver = ns.Settings.boxes[3]
+        local silver = ns.Settings.boxes[2]
         function silver:GetText() return self.label end
     """)
-    silverBox = ns.Settings.boxes[3]
+    silverBox = ns.Settings.boxes[2]
     box.scripts.OnEditFocusGained(box)
     box.label = "8"
     box.scripts.OnEditFocusLost(box)
@@ -1815,7 +1824,7 @@ def test_polish(files):
     box.label = "9"
     box.scripts.OnEscapePressed(box)
     assert settings.minProfit == 6500 and box.label == "0", "Escape drops what was typed"
-    lua.execute("local b = ns.Settings.boxes[3]; function b:ClearFocus() self.scripts.OnEditFocusLost(self) end")
+    lua.execute("local b = ns.Settings.boxes[2]; function b:ClearFocus() self.scripts.OnEditFocusLost(self) end")
     silverBox.scripts.OnEditFocusGained(silverBox)
     silverBox.label = "0"
     silverBox.scripts.OnEnterPressed(silverBox)
@@ -1837,7 +1846,7 @@ def test_polish(files):
     assert ns.Settings.Flip("showMinimap") is False and ns.MinimapButton.Update() is False
     assert ns.Settings.Flip("showMinimap") is True
     ns.ResetOptions()
-    assert settings.maxPriceRatio == 0.6 and settings.minProfit == 10000
+    assert settings.maxPriceRatio is None and settings.minProfit == 10000
 
     # Tooltips get Magpie's numbers, unless switched off.
     assert ns.Tooltip.hooked and len(list(g.hooks.values())) == 1
@@ -2547,13 +2556,13 @@ def main():
         [113] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}" }},
         [114] = {{ snapshot = clock - 1800, days = 14, count = 1, items = "2589,5,14,5,5,1" }},  -- version 1 record
     }} }}""")
-    lua.execute("MagpieDB = { settings = { house = 113 } }")  # a saved choice is kept
+    lua.execute("MagpieDB = { settings = { house = 113, maxPriceRatio = 0.9 } }")  # a saved choice is kept
     ns = load_addon(lua, files)
     g.fire("ADDON_LOADED", "Magpie")
     text = g.output()
     assert "price data loaded: 8 items, 30 min old" in text, text
     assert ns.Data.House() == 113, "a saved house choice wins over the default"
-    assert g.MagpieDB.settings.maxPriceRatio == 0.6
+    assert g.MagpieDB.settings.maxPriceRatio is None, "the old Discount needed setting is dropped"
 
     assert ns.FormatMoney(123456) == "12g 34s 56c"
     assert ns.FormatMoney(250) == "2s 50c" and ns.FormatMoney(7) == "7c"
@@ -2563,7 +2572,8 @@ def main():
     assert deal.kind == "market" and deal.profit == 95000 - 40000 and deal.days == 14
     assert abs(deal.discount - 0.6) < 1e-9 and deal.score == deal.profit
     assert ns.Deals.Evaluate(774, 10000, 1)[1] == "not enough history"
-    assert ns.Deals.Evaluate(1210, 90000, 1)[1] == "not cheap enough"
+    assert ns.Deals.Evaluate(1210, 90000, 1)[1] == "profit too small", "10% off makes only 50s"
+    assert ns.Deals.Evaluate(1210, 96000, 1)[1] == "not cheap enough", "a loss after the 5% cut"
     assert ns.Deals.Evaluate(2447, 500, 1)[1] == "profit too small"
     assert ns.Deals.Evaluate(2447, 500, 20).profit == (1900 - 500) * 20
     assert ns.Deals.Evaluate(4306, 1000000, 1)[1] == "over spend cap"
@@ -2607,7 +2617,7 @@ def main():
     assert "price data is 24.5 h old" in g.output()
     g.slash("status")
     text = g.output()
-    assert "flagging at 60% of market value" in text and "usual price from the last 5 days (12+ snapshots)" in text
+    assert "flagging a profit of 1g 00s 00c or more" in text and "usual price from the last 5 days (12+ snapshots)" in text
     g.slash("help")
     assert "/magpie deals" in g.output()
     # /magpie on its own lists the commands and leaves the window alone.
@@ -2623,15 +2633,19 @@ def main():
     # Settings can be read and changed in game.
     g.slash("set")
     text = g.output()
-    assert "discount = 40%" in text and "profit = 1g" in text and "hours =" not in text, text
+    assert "discount" not in text and "profit = 1g" in text and "hours =" not in text, text
     assert ns.Deals.Evaluate(774, 10000, 1)[1] == "not enough history"
     g.slash("set hours 5")
     assert "no setting called hours" in g.output(), "how much history is needed is built in"
     g.MagpieDB.settings.minHours = 5
     assert ns.Deals.Evaluate(774, 10000, 1).profit == 85000
     g.slash("set discount 95")
-    assert "discount is now 95%" in g.output()
-    assert ns.Deals.Evaluate(2589, 40000, 1)[1] == "not cheap enough"
+    assert "no setting called discount" in g.output(), "Discount needed is gone (Zach)"
+    # Judged by profit alone: 2589 is worth 10g, so 9g 40s after the cut.
+    g.slash("set profit 0.5")
+    assert ns.Deals.Evaluate(2589, 90000, 1).profit == 5000, "10% off flags with 50s profit"
+    assert ns.Deals.Evaluate(2589, 90001, 1)[1] == "profit too small"
+    assert ns.Deals.Evaluate(2589, 95000, 1)[1] == "not cheap enough", "a loss after the cut"
     g.slash("set profit 0.5")
     assert "profit is now 50s" in g.output() and g.MagpieDB.settings.minProfit == 5000
     g.slash("set spend 0")
@@ -2642,7 +2656,7 @@ def main():
     assert "no setting called colour" in g.output()
     g.slash("set defaults")
     assert "back to their defaults" in g.output()
-    assert g.MagpieDB.settings.maxPriceRatio == 0.6
+    assert g.MagpieDB.settings.maxPriceRatio is None
     g.MagpieDB.settings.minHours = 12
     assert g.MagpieDB.settings.minProfit == 10000 and g.MagpieDB.settings.maxSpendPerItem == 500000
 

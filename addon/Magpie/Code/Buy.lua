@@ -303,6 +303,63 @@ local function onItemResults(itemKey)
     refresh()
 end
 
+-- The price to beat after buying `quantity` units: where the listings left
+-- add up to as many units as were bought. A stray unit does not set it.
+local function rivalFor(left, quantity)
+    local rival, units = nil, 0
+    for _, row in ipairs(left) do
+        units = units + row[2]
+        rival = row[1]
+        if units >= quantity then break end
+    end
+    return rival
+end
+
+-- What `quantity` units bought for `total` make once resold, the way the
+-- player sells (Quick, Hold or Both), as the Check's resale step judges it.
+-- nil when that way of selling cannot be judged or loses on the quick sale.
+local function flipProfit(quantity, total, rival, average, settings)
+    local NetSale = ns.Deals.NetSale
+    local sellMode = settings.sellMode or "both"
+    local hold = NetSale(average, settings) * quantity - total
+    local quick = rival and NetSale(rival - 1, settings) * quantity - total or nil
+    if sellMode == "hold" then return hold end
+    if sellMode == "quick" then return quick end
+    if quick and quick < 0 then return nil end
+    local price = rival and math.min(average, rival - 1) or average
+    return NetSale(price, settings) * quantity - total
+end
+
+-- How many of each listing a flip should take: the number of the cheapest
+-- units that makes the most money once resold, within `budget`. Taking
+-- more cheap units can raise the price to beat as well as the cost, so
+-- each stopping point is tried. Returns units per listing, by position.
+function Buy.BestTake(listings, budget, average, settings)
+    local best, bestAt, bestPart = nil, 0, 0
+    local quantity, total = 0, 0
+    for stop = 1, #listings do
+        local row = listings[stop]
+        local units = row.quantity or 0
+        local room = math.floor((budget - total) / row.unitPrice)
+        local part = math.min(units, room)
+        if part <= 0 then break end
+        quantity, total = quantity + part, total + part * row.unitPrice
+        local left = {}
+        if units > part then left[1] = { row.unitPrice, units - part } end
+        for index = stop + 1, #listings do
+            left[#left + 1] = { listings[index].unitPrice, listings[index].quantity or 0 }
+        end
+        local profit = flipProfit(quantity, total, rivalFor(left, quantity), average, settings)
+        if profit and (not best or profit > best) then best, bestAt, bestPart = profit, stop, part end
+        if part < units then break end -- the spend cap is reached
+    end
+    local plan = {}
+    for index = 1, bestAt do
+        plan[index] = index == bestAt and bestPart or (listings[index].quantity or 0)
+    end
+    return plan
+end
+
 -- A commodity's listings arrived: take the cheapest units that are still
 -- priced as a deal, up to the spend cap.
 local function onCommodityResults(itemID)
@@ -318,40 +375,49 @@ local function onCommodityResults(itemID)
         limit = deal.reference - 1
     elseif deal.kind == "watch" then
         limit = deal.target
-    else
-        limit = deal.reference * settings.maxPriceRatio
     end
     local okN, count = api("GetNumCommoditySearchResults", itemID)
     deal.topShare = ns.Risk.TopShare(rows("GetCommoditySearchResultInfo", itemID, okN and count or 0))
-    local quantity, total, cheapest = 0, 0, nil
-    local left, leftUnits = {}, 0 -- what stays listed after the purchase: { price, units }
-    local taking = true
+    -- The listings, cheapest first, without the player's own.
+    local listings = {}
     for index = 1, (okN and count or 0) do
         local ok, row = api("GetCommoditySearchResultInfo", itemID, index)
         if not ok or type(row) ~= "table" or not row.unitPrice then break end
-        if row.unitPrice > limit then taking = false end
-        if not row.containsOwnerItem then
-            local take = 0
-            if taking then
-                local room = math.floor((budget - total) / row.unitPrice)
-                take = math.min(row.quantity or 0, room)
-                if shopping then take = math.min(take, deal.want - quantity) end
-                if take <= 0 then
-                    take, taking = 0, false
-                else
-                    quantity = quantity + take
-                    total = total + take * row.unitPrice
-                    cheapest = cheapest or row.unitPrice
-                end
-            end
-            local stays = (row.quantity or 0) - take
-            if stays > 0 then
-                left[#left + 1] = { row.unitPrice, stays }
-                leftUnits = leftUnits + stays
-            end
-            -- Enough is known once the rivals outnumber what would be bought.
-            if not taking and leftUnits >= math.max(quantity, 1) then break end
+        if not row.containsOwnerItem then listings[#listings + 1] = row end
+    end
+    -- A flip takes however many of the cheapest units make the most money
+    -- once resold, up to the spend cap. No discount is asked for (Zach:
+    -- smallest profit says what is worth it); the total still has to clear
+    -- the smallest profit below.
+    local market = not shopping and deal.kind ~= "vendor" and deal.kind ~= "watch"
+    local plan = market and Buy.BestTake(listings, budget, deal.usual or deal.reference, settings)
+    local quantity, total, cheapest = 0, 0, nil
+    local left, leftUnits = {}, 0 -- what stays listed after the purchase: { price, units }
+    local taking = true
+    for index, row in ipairs(listings) do
+        if limit and row.unitPrice > limit then taking = false end
+        local take = 0
+        if plan then
+            take = plan[index] or 0
+            if take < (row.quantity or 0) then taking = false end
+        elseif taking then
+            local room = math.floor((budget - total) / row.unitPrice)
+            take = math.min(row.quantity or 0, room)
+            if shopping then take = math.min(take, deal.want - quantity) end
+            if take <= 0 then take, taking = 0, false end
         end
+        if take > 0 then
+            quantity = quantity + take
+            total = total + take * row.unitPrice
+            cheapest = cheapest or row.unitPrice
+        end
+        local stays = (row.quantity or 0) - take
+        if stays > 0 then
+            left[#left + 1] = { row.unitPrice, stays }
+            leftUnits = leftUnits + stays
+        end
+        -- Enough is known once the rivals outnumber what would be bought.
+        if not taking and leftUnits >= math.max(quantity, 1) then break end
     end
     if quantity == 0 then
         return (shopping and fail or dud)(deal, shopping and "none at your price" or "gone (not cheap enough now)")
