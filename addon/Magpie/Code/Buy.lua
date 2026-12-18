@@ -37,6 +37,8 @@ end
 -- It shows again once those change (a cheaper listing, or rivals sold) or
 -- the memory runs out.
 Buy.REMEMBER_SECONDS = 3 * 3600
+Buy.RESHOW_CHEAPER = 0.05 -- the cheapest now at least this share under the checked price
+Buy.RESHOW_FEWER = 0.25   -- at least this share fewer listed (one, for a handful)
 
 local function keyText(key)
     return ("%d:%d:%d"):format(key.itemID or 0, key.itemLevel or 0, key.itemSuffix or 0)
@@ -65,8 +67,15 @@ function Buy.TurnedDown(key, minPrice, listed)
         store[keyText(key)] = nil
         return false
     end
-    if minPrice < entry.price or (entry.listed and listed and listed < entry.listed) then
-        store[keyText(key)] = nil -- cheaper now, or fewer to undercut: worth a look again
+    -- Worth a look again when it is clearly cheaper now, or clearly fewer
+    -- are listed (rivals sold). A copper off, or a few units of a big stack
+    -- sold, happens between every two scans and brought the same turned-down
+    -- deals back each time (Zach: Check did not hide them).
+    local cheaper = minPrice <= entry.price * (1 - Buy.RESHOW_CHEAPER)
+    local fewer = entry.listed and listed
+        and listed <= entry.listed - math.max(1, math.ceil(entry.listed * Buy.RESHOW_FEWER))
+    if cheaper or fewer then
+        store[keyText(key)] = nil
         return false
     end
     return true
