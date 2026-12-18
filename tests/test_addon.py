@@ -874,6 +874,7 @@ def test_faster_scans(files):
     asked = count("RequestMoreBrowseResults")
     deal = [d for d in ns.Scanner.Deals().values() if d.itemID == 2589][0]
     lua.execute("ah.items[2589] = { { auctionID = 9, buyoutAmount = 40000, quantity = 1 } }")
+    assert deal.itemKey.itemLevel == 1
     assert ns.UI.Click(deal) is True and ns.Scanner.IsScanning() and ns.Scanner.IsPaused()
     g.page()  # the page already asked for still arrives
     assert count("RequestMoreBrowseResults") == asked, "no new page while the lookup is out"
@@ -890,6 +891,11 @@ def test_faster_scans(files):
     assert not ns.Scanner.IsPaused() and count("RequestMoreBrowseResults") == asked + 1
     g.page()
     assert not ns.Scanner.IsScanning() and "scan finished: 5 items" in g.output()
+    # The bought auction is still in the scan's rows, but not back on the list.
+    assert sorted(ids()) == [(818, "market"), (2589, "market"), (7000, "vendor")], ids()
+    assert [d.itemKey.itemLevel for d in ns.Scanner.Deals().values() if d.itemID == 2589] == [5]
+    ns.Scanner.Reevaluate()
+    assert len(ids()) == 3, "nor after a setting change"
     lua.execute("ah.items[2589] = nil")
     g.output()
 

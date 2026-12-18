@@ -287,6 +287,17 @@ local function merged(old, found)
     return out
 end
 
+-- Deals bought or found gone since the scan's rows were read. The rows
+-- still show the old listing, so judging them again would bring the item
+-- back (Zach: the same results again after a scan that a Buy paused).
+local function dropGone(deals)
+    if not state.gone then return deals end
+    for index = #deals, 1, -1 do
+        if state.gone[rowKey(deals[index])] then table.remove(deals, index) end
+    end
+    return deals
+end
+
 local function finish(reason)
     local run = state.run
     if not run then return end
@@ -311,6 +322,7 @@ local function finish(reason)
         if reason == "complete" and ok and type(results) == "table" then
             local before = state.deals
             state.deals, state.slow = Scanner.Evaluate(results)
+            dropGone(state.deals)
             state.seen = #results
             state.scannedAt = time()
             local new = fresh(state.deals, before)
@@ -321,6 +333,7 @@ local function finish(reason)
         end
     elseif reason == "complete" and ok and type(results) == "table" then
         state.deals, state.slow = Scanner.Evaluate(results)
+        dropGone(state.deals)
         state.seen = #results
         state.scannedAt = time()
         ns.Print(("scan finished: %d items in %.0f s, %d deals."):format(
@@ -376,7 +389,9 @@ local function grow(run, added)
     end
     if #fresh == 0 then return end
     local ok, found = pcall(Scanner.Evaluate, fresh, nil, true)
-    if not ok or type(found) ~= "table" or #found == 0 then return end
+    if not ok or type(found) ~= "table" then return end
+    dropGone(found)
+    if #found == 0 then return end
     run.partial = run.partial or {}
     for _, deal in ipairs(found) do run.partial[#run.partial + 1] = deal end
     if run.auto then
@@ -562,7 +577,7 @@ function Scanner.Start(auto)
     end
     state.run = { started = now(), heard = now(), pages = 0, auto = auto or nil,
         skipGrey = #query.filters > 0 or nil }
-    state.back, state.cut, state.partial = nil, nil, nil
+    state.back, state.cut, state.partial, state.gone = nil, nil, nil, nil
     changed("progress")
     return true
 end
@@ -574,6 +589,7 @@ function Scanner.Reevaluate()
     local ok, results = api("GetBrowseResults")
     if not ok or type(results) ~= "table" or #results == 0 then return false end
     state.deals, state.slow = Scanner.Evaluate(results)
+    dropGone(state.deals)
     changed("scan")
     return true
 end
@@ -643,6 +659,9 @@ end
 
 -- Drops a deal from the list, for example after it was bought or is gone.
 function Scanner.Remove(deal)
+    -- Until the next scan reads fresh rows, this item stays off the list.
+    state.gone = state.gone or {}
+    state.gone[rowKey(deal)] = true
     for _, list in ipairs({ state.deals, state.partial or {} }) do
         for index, other in ipairs(list) do
             if other == deal then
