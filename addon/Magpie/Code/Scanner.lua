@@ -36,6 +36,7 @@ local state = {
 
 local listeners = {}
 local announce -- defined further down
+local coin -- defined further down
 
 -- Other files ask to be told when something changes (progress, new deals).
 function Scanner.OnChange(fn)
@@ -421,6 +422,16 @@ local function grow(run, added)
     if not ok or type(found) ~= "table" then return end
     dropGone(found)
     if #found == 0 then return end
+    -- Deals the list did not show before: an auto-scan finds the last
+    -- scan's deals again, and those stay quiet.
+    local known, new = {}, 0
+    if run.auto then
+        for _, deal in ipairs(state.deals) do known[rowKey(deal)] = true end
+    end
+    for _, deal in ipairs(found) do
+        if not known[rowKey(deal)] then new = new + 1 end
+    end
+    if new > 0 then coin() end
     run.partial = run.partial or {}
     for _, deal in ipairs(found) do run.partial[#run.partial + 1] = deal end
     if run.auto then
@@ -690,6 +701,19 @@ function Scanner.Skip(deal)
     ns.Print(("%s will not be flagged again. /magpie skip clear undoes all skips."):format(
         ns.ItemLabel(deal.itemID)))
     changed("deals")
+end
+
+-- A soft coin sound when a page of a running scan adds deals to the list:
+-- the loot-money sound on the effects channel, quieter than the Master
+-- sound at the end of a scan. At most once a second.
+local lastCoin = 0
+function coin()
+    if not (ns.settings and ns.settings.dealSound and ns.settings.dealCoinSound ~= false) then return end
+    if now() - lastCoin < 1 then return end
+    lastCoin = now()
+    pcall(function()
+        PlaySound(SOUNDKIT and SOUNDKIT.LOOT_WINDOW_COIN_SOUND or 120, "SFX")
+    end)
 end
 
 -- A sound and an on-screen line when a scan turns up deals.

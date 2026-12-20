@@ -6,7 +6,7 @@
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
-ns.version = "0.17.21"
+ns.version = "0.17.22"
 
 -- All prices are in copper.
 ns.defaults = {
@@ -26,6 +26,7 @@ ns.defaults = {
     skipSlow = true,         -- leave out items under minSalesPerDay; off: show them tagged "slow seller"
     skipRandomStats = true,  -- leave out gear whose stats differ from one listing to the next
     dealSound = true,        -- play a sound when a scan finds deals
+    dealCoinSound = true,    -- a soft coin sound each time a running scan adds deals
     autoScan = false,        -- keep scanning while the Deals tab is open
     tooltipGraph = true,     -- price history graph under item tooltips
     directPost = false,      -- post from Magpie's own button (the game ignores this on Forever so far)
@@ -85,6 +86,7 @@ ns.Toggles = {
     { key = "autoScan", label = "Keep scanning while the Deals tab is open" },
     { key = "scanSkipGrey", label = "Faster scans: leave grey items out of the scan" },
     { key = "dealSound", label = "Sound when a scan finds deals" },
+    { key = "dealCoinSound", label = "Coin sound for each new deal while scanning" },
     { key = "dealFlash", label = "Screen flash when a scan finds deals" },
     { key = "tooltipPrices", label = "Prices on item tooltips" },
     { key = "tooltipGraph", label = "Price history graph under item tooltips" },

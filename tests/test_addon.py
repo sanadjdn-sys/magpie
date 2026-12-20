@@ -1793,7 +1793,10 @@ def test_polish(files):
     lua.execute("""
         Minimap = CreateFrame("Frame")
         sounds, flashes, hooks = 0, {}, {}
-        function PlaySound() sounds = sounds + 1 end
+        coins = 0
+        function PlaySound(id, channel)
+            if channel == "SFX" then coins = coins + 1 else sounds = sounds + 1 end
+        end
         UIErrorsFrame = { AddMessage = function(_, text) flashes[#flashes + 1] = text end }
         Enum.TooltipDataType = { Item = 0 }
         TooltipDataProcessor = { AddTooltipPostCall = function(kind, fn) hooks[#hooks + 1] = fn end }
@@ -1946,9 +1949,17 @@ def test_polish(files):
 
     assert scan() == [818, 2589, 6000]
     assert g.sounds == 1 and list(g.flashes.values()) == ["Magpie: 3 deals found"]
+    assert g.coins == 1, "a soft coin sound when a page adds deals mid-scan"
+    lua.execute("local t = GetTime; GetTime = function() return t() + 5 end")
+    settings.dealCoinSound = False
+    scan()
+    assert g.coins == 1 and g.sounds == 2, "coin off: only the end-of-scan sound"
+    settings.dealCoinSound = True
+    lua.execute("local t = GetTime; GetTime = function() return t() + 5 end")
     settings.dealSound = False
     scan()
-    assert g.sounds == 1, "no sound when the setting is off"
+    assert g.sounds == 2 and g.coins == 1, "no sound at all when the deal sound is off"
+    settings.dealSound = True
 
     # Junk: grey items and white weapons and armour are left out, unless
     # the setting is off. Other white goods and better gear stay.
