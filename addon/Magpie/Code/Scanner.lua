@@ -555,7 +555,7 @@ function Scanner.Watch()
 end
 
 -- Seconds an automatic scan waits after the last scan ended or was refused.
-local AUTO_PAUSE = 60
+local AUTO_PAUSE = 10 -- Zach: auto-scan should restart near constantly (was 60)
 Scanner.AUTO_PAUSE = AUTO_PAUSE
 -- The shorter wait when the player comes back to Magpie, or when another
 -- window cut a scan short: long enough that hopping between tabs cannot
