@@ -90,7 +90,7 @@ local QUALITY = {
     [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd", [4] = "a335ee", [5] = "ff8000",
 }
 
-local window, statusText, statusDot, scanLine, scanButton, scrollBar, shopBar, sellModeBar
+local window, statusText, statusDot, scanLine, scanButton, scrollBar, shopBar, sellModeBar, checkAllButton
 local purseText, dealHint, tabHint, autoLabel, autoSwitch
 local modeButtons, headers = {}, {}
 local mode = "deals" -- "deals" lists scan results, "sell" the bags, "craft" crafting flips
@@ -203,6 +203,8 @@ function UI.Cells(deal)
     if deal.kind == "market" and ns.Risk then name = name .. ns.Risk.Tag(ns.Risk.Flags(deal.itemID, deal)) end
     if deal.stage == "failed" and deal.note then
         name = name .. " |cffff6060" .. deal.note .. "|r"
+    elseif deal.passed and deal.stage == "found" then
+        name = name .. " |cff40e040checked|r"
     end
     -- Now: what the other listings sit at, from the hourly price file and
     -- then from the live listings once checked. Amber when a check found
@@ -459,6 +461,8 @@ end
 
 -- One click moves one deal one step. Returns what the step returned.
 function UI.Click(deal)
+    -- A click on a row takes over from a Check all that is still going.
+    if ns.Buy.StopAll then ns.Buy.StopAll() end
     local ok, problem
     if deal.stage == "found" or deal.stage == "failed" then
         ok, problem = ns.Buy.Check(deal)
@@ -551,6 +555,10 @@ function UI.StatusLine()
         return ns.Auctions.StatusLine()
     elseif mode == "profit" then
         return ns.Ledger.StatusLine()
+    end
+    local checkingAt, checkingOf = ns.Buy.CheckingAll()
+    if checkingAt then
+        return ("Checking every deal: %d of %d. Click a row or Stop to end it."):format(checkingAt, checkingOf)
     end
     if scanner.IsScanning() then
         local found = scanner.FoundSoFar and scanner.FoundSoFar() or 0
@@ -887,10 +895,30 @@ local function build()
     autoLabel:SetPoint("RIGHT", autoSwitch, "LEFT", -7, 0)
     autoLabel:SetText("Auto-scan")
 
+    -- Check all: looks up every deal on the list in turn (reads only).
+    checkAllButton = Skin.Button(window, 84, 26)
+    checkAllButton:SetPoint("RIGHT", autoLabel, "LEFT", -14, 0)
+    checkAllButton:SetText("Check all")
+    checkAllButton:SetScript("OnClick", function()
+        if not ns.Buy.StopAll() then
+            local ok, problem = ns.Buy.CheckAll()
+            if not ok then ns.Print(problem .. ".") end
+        end
+        UI.Refresh()
+    end)
+    checkAllButton:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine("Check all")
+        GameTooltip:AddLine("Looks up the live price of every deal on the list, one after the other. Deals that no longer pay are removed; the rest show their live price, marked checked. It never buys: press Check then Buy on the one you want. Click again to stop.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    checkAllButton:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+
     -- What the ticked sell mode means, between the tick boxes and the switch.
     dealHint = Skin.Text(window, 11, "muted")
     dealHint:SetPoint("LEFT", left, "RIGHT", gap + 10, 0)
-    dealHint:SetPoint("RIGHT", autoLabel, "LEFT", -12, 0)
+    dealHint:SetPoint("RIGHT", checkAllButton, "LEFT", -12, 0)
     dealHint:SetJustifyH("LEFT")
     if dealHint.SetWordWrap then dealHint:SetWordWrap(false) end
 
@@ -1185,6 +1213,11 @@ local function drawHeaders()
         end
     end
     showIf(scanButton, mode == "deals")
+    showIf(checkAllButton, mode == "deals")
+    if checkAllButton then
+        local at, total = ns.Buy.CheckingAll()
+        checkAllButton:SetText(at and ("Stop %d/%d"):format(at, total) or "Check all")
+    end
     showIf(autoLabel, mode == "deals")
     showIf(autoSwitch, mode == "deals")
     if autoSwitch then autoSwitch:SetOn(ns.settings.autoScan) end
