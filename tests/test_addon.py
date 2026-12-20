@@ -2686,6 +2686,34 @@ def test_check_all(files):
     assert ns.Buy.CheckAll() is True
     g.fire("AUCTION_HOUSE_CLOSED")
     assert ns.Buy.CheckingAll() is None and ns.Buy.HoldsScan() is False
+
+    # It can never hold the auto-scan back for good (Zach: auto-scan stopped).
+    g.fire("AUCTION_HOUSE_SHOW")
+    g.slash("recheck")
+    g.slash("scan")
+    for _ in range(3):
+        g.page()
+    run()
+    ns.settings.autoScan = True
+    lua.execute("C_AuctionHouse.IsThrottledMessageSystemReady = function() return false end")
+    sent = count("SendSearchQuery")
+    assert ns.Buy.CheckAll() is True and count("SendSearchQuery") == sent
+    assert "Checking every deal" in ns.UI.StatusLine() and ns.UI.AutoNote() == " Auto-scan waiting for Check all."
+    lua.execute(f"clock = clock + {int(ns.Buy.BATCH_READY_MAX)}")
+    run()
+    assert count("SendSearchQuery") == sent + 1, "a game that never says ready is asked anyway"
+    g.output()
+    lua.execute(f"clock = clock + {int(ns.Buy.BATCH_STALE)}")
+    assert ns.Buy.HoldsScan() is False and ns.Buy.CheckingAll() is None
+    assert "the game stopped answering" in g.output()
+    lua.execute(f"clock = clock + {int(ns.Scanner.AUTO_PAUSE)}")
+    assert "Auto-scan starting" in ns.UI.StatusLine(), ns.UI.StatusLine()
+    assert ns.UI.AutoScan() is True, "the auto-scan carries on"
+    for _ in range(3):
+        g.page()
+    assert "Auto-scan next in" in ns.UI.StatusLine()
+    ns.settings.autoScan = False
+    assert "Auto-scan" not in ns.UI.StatusLine()
     lua.execute("runTimers = false; C_Timer.After = function(_, fn) if runTimers then fn() end end")
     lua.execute("C_AuctionHouse.IsThrottledMessageSystemReady = nil")
     print("check all: ok")

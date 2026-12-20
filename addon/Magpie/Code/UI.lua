@@ -536,6 +536,23 @@ function UI.SetMode(wanted, keep)
     return mode
 end
 
+-- What the auto-scan is doing, for the end of the Deals status line, so a
+-- stopped auto-scan says why. Empty while it is off.
+function UI.AutoNote()
+    if not (ns.settings and ns.settings.autoScan) then return "" end
+    local why
+    if ns.Buy.CheckingAll() then
+        why = "waiting for Check all"
+    elseif ns.Buy.HoldsScan() then
+        why = "waiting for your Buy click"
+    elseif not docked and UI.GameBuyPageShown() then
+        why = "waiting: close the game's buy page"
+    else
+        why = ns.Scanner.AutoWait and ns.Scanner.AutoWait() or "starting"
+    end
+    return " Auto-scan " .. why .. "."
+end
+
 function UI.StatusLine()
     local scanner = ns.Scanner
     if mode == "sell" then
@@ -593,8 +610,9 @@ function UI.StatusLine()
     elseif sellMode == "hold" then
         prices = "Hold: profit at the 5-day average. " .. prices
     end
-    return ("%s %d deals from %d items scanned %d min ago.%s"):format(prices,
-        #scanner.Deals(), scanner.Seen(), math.floor((time() - scanner.ScannedAt()) / 60), slow)
+    return ("%s %d deals from %d items scanned %d min ago.%s%s"):format(prices,
+        #scanner.Deals(), scanner.Seen(), math.floor((time() - scanner.ScannedAt()) / 60), slow,
+        UI.AutoNote())
 end
 
 -- Where the window was last dragged to, kept between sessions.

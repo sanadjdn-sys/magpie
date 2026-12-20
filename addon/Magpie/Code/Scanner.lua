@@ -578,6 +578,24 @@ function Scanner.AutoDue()
     return not state.rested or now() - state.rested >= pause
 end
 
+-- Why the auto-scan is not starting a scan right now, in a few words, or
+-- nil when it is about to. Shown on the status line (Zach: not sure
+-- auto-scan was still scanning).
+function Scanner.AutoWait()
+    if not (ns.settings and ns.settings.autoScan) then return nil end
+    if not state.open then return "waiting for the auction house" end
+    if state.run then return nil end
+    if ns.Data.Count() == 0 then return "off: no price file" end
+    if UnitIsAFK then
+        local ok, away = pcall(UnitIsAFK, "player")
+        if ok and away then return "waiting: you are marked away (AFK)" end
+    end
+    local pause = (state.back or state.cut) and RETURN_PAUSE or AUTO_PAUSE
+    local left = state.rested and pause - (now() - state.rested) or 0
+    if left > 0 then return ("next in %d s"):format(math.ceil(left)) end
+    return nil
+end
+
 -- Returns true, or false and a short reason. `auto` marks a scan started
 -- by the auto-scan setting instead of a click.
 function Scanner.Start(auto)
