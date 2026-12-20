@@ -547,6 +547,11 @@ end
 -- It only reads listings. Each purchase still takes its own clicks.
 Buy.BATCH_GAP = 1   -- seconds between two lookups, so the game is not rushed
 Buy.BATCH_WAIT = 0.5 -- seconds to wait again when the game is not ready yet
+Buy.BATCH_READY_MAX = 3 -- seconds to wait for "ready" before asking anyway
+-- A Check all that has not moved on for this long has lost its way (a
+-- lookup that never came back, a timer that never fired) and is ended, so
+-- it can never hold the auto-scan back for good.
+Buy.BATCH_STALE = 20
 
 local function stillListed(deal)
     for _, other in ipairs(ns.Scanner.Deals() or {}) do
@@ -569,15 +574,22 @@ end
 
 batchStep = function(run, delay)
     if batch ~= run then return end
+    run.touched = time()
     local function go()
         if batch ~= run or run.current then return end
         if not ns.Scanner.IsOpen() then return finishBatch(run) end
-        -- The game says when it can take another request; wait for it.
+        -- The game says when it can take another request; wait a little
+        -- for it, but not for ever (it may never say so on this client).
         local okReady, ready = api("IsThrottledMessageSystemReady")
-        if okReady and ready == false then
-            if C_Timer and C_Timer.After then C_Timer.After(Buy.BATCH_WAIT, go) end
-            return
+        if okReady and ready == false and C_Timer and C_Timer.After then
+            run.waiting = run.waiting or time()
+            if time() - run.waiting < Buy.BATCH_READY_MAX then
+                C_Timer.After(Buy.BATCH_WAIT, go)
+                return
+            end
         end
+        run.waiting = nil
+        run.touched = time()
         while run.at < #run.list do
             run.at = run.at + 1
             local deal = run.list[run.at]
@@ -622,6 +634,9 @@ function Buy.StopAll()
 end
 
 function Buy.CheckingAll()
+    if batch and time() - (batch.touched or 0) >= Buy.BATCH_STALE then
+        finishBatch(batch, "Check all stopped: the game stopped answering.")
+    end
     if not batch then return nil end
     return batch.at, #batch.list
 end
@@ -659,7 +674,10 @@ end
 -- 10 seconds after a Check or Buy), then the auto-scan carries on.
 Buy.HOLD_SECONDS = 10
 function Buy.HoldsScan()
-    if batch then return true end
+    if batch then
+        if time() - (batch.touched or 0) < Buy.BATCH_STALE then return true end
+        finishBatch(batch, "Check all stopped: the game stopped answering.")
+    end
     if not active then return false end
     local stage = active.stage
     if stage ~= "checking" and stage ~= "ready" and stage ~= "quoting"
