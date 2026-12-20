@@ -2591,6 +2591,106 @@ def test_redesign(files):
     print("redesign: ok")
 
 
+def test_check_all(files):
+    """Check all looks up every deal in turn, reads only, and can be stopped."""
+    lua = lua51.LuaRuntime(unpack_returned_tuples=True)
+    lua.execute(HARNESS)
+    g = lua.globals()
+    lua.execute(f"""MagpieAppData = {{ version = 2, generated = clock, region = "eu", houses = {{
+        [114] = {{ snapshot = clock - 1800, days = 14, count = 8, items = "{ITEMS}" }} }} }}""")
+    ns = load_addon(lua, files)
+    g.fire("ADDON_LOADED", "Magpie")
+    count = lambda name: len(list(g.calls(name).values()))
+    assert ns.Buy.CheckAll()[0] is False, "nothing to do with the auction house shut"
+    g.fire("AUCTION_HOUSE_SHOW")
+    lua.execute("""ah.browse = {
+        { itemKey = { itemID = 2589, itemLevel = 1, itemSuffix = 0 }, minPrice = 40000, totalQuantity = 3 },
+        { itemKey = { itemID = 818, itemLevel = 1, itemSuffix = 0 }, minPrice = 60000, totalQuantity = 1 },
+        { itemKey = { itemID = 2589, itemLevel = 5, itemSuffix = 0 }, minPrice = 39000, totalQuantity = 1 },
+    }""")
+    g.slash("scan")
+    for _ in range(3):
+        g.page()
+    deals = ns.Scanner.Deals()
+    assert [d.itemID for d in deals.values()] == [818, 2589, 2589]
+    good, gone, quiet = deals[1], deals[2], deals[3]
+    lua.execute("""ah.items[818] = { { auctionID = 12, buyoutAmount = 60000, quantity = 1 },
+                                     { auctionID = 13, buyoutAmount = 90000, quantity = 1 } }
+                   ah.items[2589] = { { auctionID = 21, buyoutAmount = 250000, quantity = 1 } }""")
+    lua.execute("runTimers = false; timers = {}; C_Timer.After = function(s, fn) timers[#timers + 1] = fn end")
+    run = lua.eval("function() local now = timers; timers = {}; for _, fn in ipairs(now) do fn() end end")
+    g.output()
+
+    # The game is not ready for a request yet: Check all waits for it.
+    lua.execute("C_AuctionHouse.IsThrottledMessageSystemReady = function() return false end")
+    assert ns.Buy.CheckAll() is True and count("SendSearchQuery") == 0
+    assert ns.Buy.CheckAll()[0] is False, "one Check all at a time"
+    assert ns.Buy.HoldsScan() is True and ns.UI.AutoScan() is False, "no scan replaces the list meanwhile"
+    lua.execute("C_AuctionHouse.IsThrottledMessageSystemReady = function() return true end")
+    run()
+    assert count("SendSearchQuery") == 1 and good.stage == "checking"
+    assert "Checking every deal: 1 of 3" in ns.UI.StatusLine()
+
+    # One lookup at a time: the next goes out only after the answer, and a gap.
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", good.itemKey)
+    assert good.stage == "ready" and count("SendSearchQuery") == 1
+    run()
+    assert count("SendSearchQuery") == 2 and gone.stage == "checking"
+    assert good.stage == "found" and good.passed, "a passed deal keeps its live numbers"
+    assert good.now == 90000 and "checked" in ns.UI.Cells(good).name
+    assert ns.UI.ButtonLabel(good) == "Check", "buying it still starts with its own Check"
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", gone.itemKey)
+    assert gone.stage == "failed" and gone.turnedDown
+    run()
+    assert quiet.stage == "checking" and count("SendSearchQuery") == 3
+    # A lookup the game never answers times out, and the run carries on to the end.
+    run()
+    assert quiet.stage == "failed" and "did not answer" in quiet.note
+    run()
+    assert ns.Buy.CheckingAll() is None
+    assert "Check all done: 1 still deals, 2 turned down" in g.output()
+    left = [(d.itemID, d.itemKey.itemLevel) for d in ns.Scanner.Deals().values()]
+    assert left == [(818, 1), (2589, quiet.itemKey.itemLevel)], ("only real turn-downs leave the list", left)
+    assert count("PlaceBid") == 0 and count("StartCommoditiesPurchase") == 0, "Check all never buys"
+    assert ns.Buy.CheckAll()[0] is False, "nothing left unchecked"
+
+    # Buying a passed deal: Check it, then Buy, as before.
+    assert ns.UI.Click(good) is True and good.stage == "checking" and not good.passed
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", good.itemKey)
+    assert good.stage == "ready" and ns.UI.Click(good) is True and count("PlaceBid") == 1
+
+    # A row click or the Stop button ends a run part way.
+    g.slash("scan")
+    for _ in range(3):
+        g.page()
+    run()
+    deals = ns.Scanner.Deals()
+    assert ns.Buy.CheckAll() is True
+    first = ns.Buy.Active()
+    sent = count("SendSearchQuery")
+    other = [d for d in deals.values() if d.stage == "found"][0]
+    assert ns.UI.Click(other) is True and ns.Buy.CheckingAll() is None
+    assert "Check all stopped" in g.output()
+    g.fire("ITEM_SEARCH_RESULTS_UPDATED", first.itemKey)
+    run()
+    assert count("SendSearchQuery") == sent + 1, "no more lookups after the click took over"
+    g.slash("recheck")
+    g.slash("scan")
+    for _ in range(3):
+        g.page()
+    run()
+    g.slash("checkall")
+    assert ns.Buy.CheckingAll() is not None and "checking every deal" in g.output()
+    g.slash("checkall")
+    assert ns.Buy.CheckingAll() is None and "Check all stopped" in g.output()
+    assert ns.Buy.CheckAll() is True
+    g.fire("AUCTION_HOUSE_CLOSED")
+    assert ns.Buy.CheckingAll() is None and ns.Buy.HoldsScan() is False
+    lua.execute("runTimers = false; C_Timer.After = function(_, fn) if runTimers then fn() end end")
+    lua.execute("C_AuctionHouse.IsThrottledMessageSystemReady = nil")
+    print("check all: ok")
+
+
 def main():
     files = toc_files()
     assert files[0] == "Data/AppData.lua" and all((ADDON / f).exists() for f in files)
@@ -2763,6 +2863,7 @@ def main():
     test_polish(files)
     test_layout(files)
     test_redesign(files)
+    test_check_all(files)
     test_shop_and_auctions(files)
     test_defaults(files)
     test_sync()

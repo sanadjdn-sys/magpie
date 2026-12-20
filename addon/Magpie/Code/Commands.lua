@@ -362,6 +362,7 @@ local function help()
     print("  /magpie profit       what your flips really made, sale by sale")
     print("  /magpie log          what you bought through Magpie and the expected profit")
     print("  /magpie forget <item> drop what Magpie recorded you paid for an item")
+    print("  /magpie checkall  look up the live price of every deal on the list (again to stop)")
     print("  /magpie recheck   show deals again that a check turned down")
     print("  /magpie mode quick|hold|both   which way you sell, for the Deals list")
     print("  /magpie status       what is loaded and the current settings")
@@ -432,6 +433,11 @@ SlashCmdList["MAGPIE"] = function(input)
             ns.Print("deals now judged for a " .. argument .. " sell.")
         else
             ns.Print("/magpie mode quick|hold|both: judge deals on a quick sell, on holding for the 5-day average, or either.")
+        end
+    elseif command == "checkall" then
+        if not ns.Buy.StopAll() then
+            local ok, problem = ns.Buy.CheckAll()
+            if ok then ns.Print("checking every deal on the list.") else ns.Print(problem .. ".") end
         end
     elseif command == "recheck" then
         ns.Print(("%d checked deals will show again from the next scan."):format(ns.Buy.ForgetChecks()))

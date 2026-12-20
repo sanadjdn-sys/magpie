@@ -5,7 +5,10 @@
 --   Check    looks up the live listings for one item (reads only)
 --   Buy      buys one item auction, or asks the game for a commodity quote
 --   Confirm  accepts that commodity quote
--- There is no queue and no loop: one deal is handled at a time.
+--   Check all  looks up every deal on the list, one after the other
+--              (reads only, like Check: it never buys anything)
+-- Buying has no queue and no loop: one deal is bought at a time, each
+-- from its own clicks.
 
 local _, ns = ...
 
@@ -20,9 +23,21 @@ local function api(name, ...)
     return pcall(fn, ...)
 end
 
+local batch -- the Check all run, if one is going: { list, at, current, passed, down }
+local batchStep -- set further down
+
 local function refresh()
     if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end
     if active and ns.AnnounceStage then ns.AnnounceStage(active) end
+    -- Check all: the deal it was waiting on has its answer, so the next one
+    -- is looked up after a short gap.
+    local run = batch
+    if run and run.current and run.current.stage ~= "checking" then
+        local done = run.current
+        run.current = nil
+        if done.stage == "ready" then run.passed = run.passed + 1 else run.down = run.down + 1 end
+        batchStep(run, Buy.BATCH_GAP)
+    end
 end
 
 local function fail(deal, message)
@@ -124,6 +139,7 @@ end
 -- A check that found the deal does not pay.
 local function dud(deal, message)
     remember(deal)
+    deal.turnedDown = true
     return fail(deal, message)
 end
 
@@ -156,8 +172,13 @@ function Buy.Check(deal)
         if active.stage == "quoting" or active.stage == "confirm" then
             api("CancelCommoditiesPurchase")
         end
+        -- A deal a Check passed keeps its live numbers and a mark, but needs
+        -- one more Check before it can be bought: the game only buys from the
+        -- item whose listings it is showing.
+        if active.stage == "ready" then active.passed = true end
         if active.stage ~= "sent" then active.stage = "found" end
     end
+    deal.passed, deal.turnedDown = nil, nil
     active = deal
     deal.since = time()
     ns.Scanner.Clicked()
@@ -520,10 +541,96 @@ local function bought(deal)
     end
 end
 
+-- Check all, from one click: looks up every deal on the list in turn, the
+-- same way a Check click does, so the ones that no longer pay are turned
+-- down (and hidden from later scans) and the rest show their live price.
+-- It only reads listings. Each purchase still takes its own clicks.
+Buy.BATCH_GAP = 1   -- seconds between two lookups, so the game is not rushed
+Buy.BATCH_WAIT = 0.5 -- seconds to wait again when the game is not ready yet
+
+local function stillListed(deal)
+    for _, other in ipairs(ns.Scanner.Deals() or {}) do
+        if other == deal then return true end
+    end
+    return false
+end
+
+local function finishBatch(run, message)
+    if batch ~= run then return end
+    batch = nil
+    -- What it turned down leaves the list, as later scans leave it out.
+    for _, deal in ipairs(run.list) do
+        if deal.turnedDown and deal.stage == "failed" and stillListed(deal) then ns.Scanner.Remove(deal) end
+    end
+    ns.Scanner.Clicked()
+    if message then ns.Print(message) end
+    if ns.UI and ns.UI.Refresh then ns.UI.Refresh() end
+end
+
+batchStep = function(run, delay)
+    if batch ~= run then return end
+    local function go()
+        if batch ~= run or run.current then return end
+        if not ns.Scanner.IsOpen() then return finishBatch(run) end
+        -- The game says when it can take another request; wait for it.
+        local okReady, ready = api("IsThrottledMessageSystemReady")
+        if okReady and ready == false then
+            if C_Timer and C_Timer.After then C_Timer.After(Buy.BATCH_WAIT, go) end
+            return
+        end
+        while run.at < #run.list do
+            run.at = run.at + 1
+            local deal = run.list[run.at]
+            if deal.stage == "found" and stillListed(deal) then
+                local ok, problem = Buy.Check(deal)
+                if not ok then
+                    return finishBatch(run, "Check all stopped: " .. tostring(problem) .. ".")
+                end
+                run.current = deal
+                if deal.stage ~= "checking" then refresh() end
+                return
+            end
+        end
+        finishBatch(run, ("Check all done: %d still deals, %d turned down."):format(run.passed, run.down))
+    end
+    if delay and delay > 0 and C_Timer and C_Timer.After then
+        C_Timer.After(delay, go)
+    else
+        go()
+    end
+end
+
+function Buy.CheckAll()
+    if batch then return false, "already checking" end
+    if not ns.Scanner.IsOpen() then return false, "open the auction house first" end
+    local list = {}
+    for _, deal in ipairs(ns.Scanner.Deals() or {}) do
+        if deal.stage == "found" and deal.kind ~= "shop" and not deal.passed then list[#list + 1] = deal end
+    end
+    if #list == 0 then return false, "nothing left to check" end
+    batch = { list = list, at = 0, passed = 0, down = 0 }
+    batchStep(batch)
+    return true
+end
+
+-- Stops a Check all part way. The lookup already sent still gets its answer.
+function Buy.StopAll()
+    if not batch then return false end
+    local run = batch
+    finishBatch(run, ("Check all stopped: %d still deals, %d turned down."):format(run.passed, run.down))
+    return true
+end
+
+function Buy.CheckingAll()
+    if not batch then return nil end
+    return batch.at, #batch.list
+end
+
 -- Called when the auction house closes or a new scan replaces the list.
 -- `keepReady`: an auto-scan leaves a checked deal waiting for its Buy
 -- click alone, so its Buy button stays (Zach: Check must end at Buy).
 function Buy.Reset(keepReady)
+    if batch and not keepReady then batch = nil end
     if keepReady and active and active.stage == "ready" then return end
     if active and (active.stage == "quoting" or active.stage == "confirm") then
         api("CancelCommoditiesPurchase")
@@ -552,6 +659,7 @@ end
 -- 10 seconds after a Check or Buy), then the auto-scan carries on.
 Buy.HOLD_SECONDS = 10
 function Buy.HoldsScan()
+    if batch then return true end
     if not active then return false end
     local stage = active.stage
     if stage ~= "checking" and stage ~= "ready" and stage ~= "quoting"
